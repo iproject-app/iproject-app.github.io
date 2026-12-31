@@ -1,4 +1,6 @@
 import { useTranslation, type TranslationKey } from '../i18n';
+import type { PayeeTotal } from '../lib/payees';
+import { PayeePicker } from './PayeePicker';
 
 export type ExpenseTypeFilter = 'all' | 'payments' | 'bills';
 
@@ -6,6 +8,8 @@ export interface ExpenseFilters {
   type: ExpenseTypeFilter;
   /** Empty string = "all payers". */
   payer: string;
+  /** Empty string = "paid to anyone"; '__unknown' = no payee recorded. */
+  payee: string;
   /** Empty string = "all categories". */
   category: string;
 }
@@ -13,6 +17,7 @@ export interface ExpenseFilters {
 export const initialFilters: ExpenseFilters = {
   type: 'all',
   payer: '',
+  payee: '',
   category: '',
 };
 
@@ -33,15 +38,17 @@ interface FilterBarProps {
   /** Distinct payer values present in the project — used to populate the
    *  payer dropdown. The "All" option is added automatically. */
   payers: string[];
+  /** Payees present in the project, with what each was paid. */
+  payees: PayeeTotal[];
   /** Distinct categories present in the project. */
   categories: string[];
 }
 
-export function FilterBar({ value, onChange, payers, categories }: FilterBarProps) {
+export function FilterBar({ value, onChange, payers, payees, categories }: FilterBarProps) {
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="relative flex flex-wrap items-center gap-2">
       <div
         role="radiogroup"
         aria-label={t('filter.label')}
@@ -85,6 +92,12 @@ export function FilterBar({ value, onChange, payers, categories }: FilterBarProp
         </select>
       </label>
 
+      <PayeePicker
+        value={value.payee}
+        payees={payees}
+        onChange={(payee) => onChange({ ...value, payee })}
+      />
+
       <label className="inline-flex items-center gap-1.5 text-xs">
         <span className="text-slate-500">{t('filter.categoryLabel')}</span>
         <select
@@ -102,7 +115,7 @@ export function FilterBar({ value, onChange, payers, categories }: FilterBarProp
         </select>
       </label>
 
-      {(value.payer || value.category || value.type !== 'all') && (
+      {(value.payer || value.payee || value.category || value.type !== 'all') && (
         <button
           type="button"
           onClick={() => onChange(initialFilters)}
@@ -118,6 +131,7 @@ export function FilterBar({ value, onChange, payers, categories }: FilterBarProp
 interface Filterable {
   kind?: 'expense' | 'bill';
   payer?: string;
+  payee?: string;
   category?: string;
 }
 
@@ -133,6 +147,10 @@ export function applyFilters<T extends Filterable>(
       const target =
         filters.payer === '__unknown' ? '' : filters.payer;
       if ((e.payer ?? '') !== target) return false;
+    }
+    if (filters.payee) {
+      const target = filters.payee === '__unknown' ? '' : filters.payee;
+      if ((e.payee ?? '').trim() !== target) return false;
     }
     if (filters.category && (e.category ?? '') !== filters.category) {
       return false;

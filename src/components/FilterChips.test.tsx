@@ -18,6 +18,7 @@ describe('FilterBar — type radios', () => {
         value={{ ...baseFilters, type: 'bills' }}
         onChange={vi.fn()}
         payers={[]}
+        payees={[]}
         categories={[]}
       />,
     );
@@ -39,6 +40,7 @@ describe('FilterBar — type radios', () => {
         value={baseFilters}
         onChange={onChange}
         payers={[]}
+        payees={[]}
         categories={[]}
       />,
     );
@@ -56,6 +58,7 @@ describe('FilterBar — payer + category dropdowns', () => {
         value={baseFilters}
         onChange={vi.fn()}
         payers={['Joe', 'Sandra']}
+        payees={[]}
         categories={['Labor', 'Materials']}
       />,
     );
@@ -73,6 +76,7 @@ describe('FilterBar — payer + category dropdowns', () => {
         value={baseFilters}
         onChange={onChange}
         payers={['Joe']}
+        payees={[]}
         categories={[]}
       />,
     );
@@ -90,6 +94,7 @@ describe('FilterBar — payer + category dropdowns', () => {
         value={{ ...baseFilters, payer: 'Joe' }}
         onChange={onChange}
         payers={['Joe']}
+        payees={[]}
         categories={[]}
       />,
     );
@@ -167,6 +172,7 @@ describe('applyFilters', () => {
       applyFilters(items, {
         type: 'payments',
         payer: 'Joe',
+        payee: '',
         category: 'Labor',
       }).map((i) => i.label),
     ).toEqual(['e1']);
