@@ -5,6 +5,7 @@ import { requiresReload, saveErrorKind } from '../lib/saveErrors';
 import { useProjectData } from '../lib/projectData';
 import { useDeleteProject, useRenameProject } from '../lib/projectAdmin';
 import { totalOutstanding } from '../lib/bills';
+import { byPayee } from '../lib/payees';
 import { useTranslation } from '../i18n';
 import { AddExpenseForm } from '../components/AddExpenseForm';
 import { Banner } from '../components/Banner';
@@ -16,6 +17,7 @@ import {
   initialFilters,
   type ExpenseFilters,
 } from '../components/FilterChips';
+import { PayeeSummary } from '../components/PayeeSummary';
 import { OutstandingPill } from '../components/OutstandingPill';
 import { SettingsModal } from '../components/SettingsModal';
 import { SummaryTiles } from '../components/SummaryTiles';
@@ -82,6 +84,7 @@ export function ProjectView() {
     () => distinctValues(data?.expenses ?? []),
     [data?.expenses],
   );
+  const payees = useMemo(() => byPayee(data?.expenses ?? []), [data?.expenses]);
   const visibleExpenses = useMemo(
     () => (data ? applyFilters(data.expenses, filters) : []),
     [data, filters],
@@ -173,7 +176,15 @@ export function ProjectView() {
             value={filters}
             onChange={setFilters}
             payers={payers}
+            payees={payees}
             categories={categories}
+          />
+        )}
+
+        {!loading && data && filters.payee && (
+          <PayeeSummary
+            name={filters.payee === '__unknown' ? t('summary.unknownPayer') : filters.payee}
+            expenses={visibleExpenses}
           />
         )}
 

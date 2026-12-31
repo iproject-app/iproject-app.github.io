@@ -154,6 +154,21 @@ export interface Translations {
   'filter.allCategories': string;
   'filter.clear': string;
 
+  'payee.paidTo': string;
+  'payee.paidToAnyone': string;
+  'payee.find': string;
+  'payee.noMatch': string;
+  'payee.onePayment': string;
+  'payee.payments': string;
+  'payee.oneBill': string;
+  'payee.bills': string;
+  'payee.range': string;
+  'payee.weeksLabel': string;
+  'payee.notPaid': string;
+  'payee.noneMissed': string;
+  'payee.missedOne': string;
+  'payee.missedMany': string;
+
   'fields.date': string;
   'fields.category': string;
   'fields.payer': string;
