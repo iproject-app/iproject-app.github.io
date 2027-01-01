@@ -14,26 +14,35 @@ interface State {
 
 const empty: State = { url: null, contentType: null, loading: false, error: null };
 
+/** The URL of a receipt that is in a project. See `useFileUrl`. */
+export function useReceiptUrl(
+  filename: string | undefined,
+  slug: string | undefined,
+): State {
+  return useFileUrl(
+    filename && slug
+      ? `/receipts/${encodeURIComponent(filename)}?project=${encodeURIComponent(slug)}`
+      : undefined,
+  );
+}
+
 /**
  * Fetch a receipt as a Bearer-authenticated request and expose it via an
  * object URL that's safe to assign to `<img src>` or `<a href>`.
  *
  * The browser can't add an Authorization header to `<img>`, so we have to
  * fetch with credentials, blob the response, and revoke the resulting URL on
- * unmount or filename change. When auth is disabled (no audience configured)
+ * unmount or path change. When auth is disabled (no audience configured)
  * `getAccessTokenSilently` returns nothing useful; in that case we just call
  * the endpoint without an Authorization header — the server's stub-identity
  * mode accepts the request.
  */
-export function useReceiptUrl(
-  filename: string | undefined,
-  slug: string | undefined,
-): State {
+export function useFileUrl(path: string | undefined): State {
   const { isAuthenticated, getAccessTokenSilently } = useAuth0();
   const [state, setState] = useState<State>(empty);
 
   useEffect(() => {
-    if (!filename || !slug) {
+    if (!path) {
       setState(empty);
       return;
     }
@@ -51,7 +60,7 @@ export function useReceiptUrl(
           token = null;
         }
       }
-      const url = `${baseUrl}/receipts/${encodeURIComponent(filename)}?project=${encodeURIComponent(slug)}`;
+      const url = `${baseUrl}${path}`;
       const headers = new Headers();
       if (token) headers.set('authorization', `Bearer ${token}`);
       const res = await fetch(url, { headers });
@@ -81,7 +90,7 @@ export function useReceiptUrl(
       cancelled = true;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [filename, slug, isAuthenticated, getAccessTokenSilently]);
+  }, [path, isAuthenticated, getAccessTokenSilently]);
 
   return state;
 }

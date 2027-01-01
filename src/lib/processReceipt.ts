@@ -72,7 +72,7 @@ export function isDuplicateResponse(
   );
 }
 
-async function fileToBase64(file: File): Promise<string> {
+export async function blobToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -97,7 +97,7 @@ export function useProcessReceipt() {
   const api = useApi();
   return useCallback(
     async (slug: string, file: File): Promise<ProcessReceiptResponse> => {
-      const contentBase64 = await fileToBase64(file);
+      const contentBase64 = await blobToBase64(file);
       return api<ProcessReceiptResponse>(
         `/api/process-receipt?project=${encodeURIComponent(slug)}`,
         {

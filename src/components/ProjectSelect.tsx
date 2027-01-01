@@ -1,0 +1,33 @@
+import type { Project } from '../lib/types';
+import { useTranslation } from '../i18n';
+
+interface Props {
+  projects: Project[];
+  value: string | null;
+  onChange: (slug: string) => void;
+  /** Needed when no visible label is attached. */
+  label?: string;
+  className?: string;
+}
+
+export function ProjectSelect({ projects, value, onChange, label, className = '' }: Props) {
+  const { t } = useTranslation();
+  const tone = value
+    ? 'border-slate-300 bg-white text-slate-900'
+    : 'border-amber-500 bg-amber-50 text-amber-800';
+  return (
+    <select
+      value={value ?? ''}
+      aria-label={label}
+      onChange={(event) => event.target.value && onChange(event.target.value)}
+      className={`h-11 w-full rounded-lg border px-3 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 ${tone} ${className}`}
+    >
+      {!value && <option value="">{t('inbox.pickProject')}</option>}
+      {projects.map((project) => (
+        <option key={project.slug} value={project.slug}>
+          {project.name}
+        </option>
+      ))}
+    </select>
+  );
+}
