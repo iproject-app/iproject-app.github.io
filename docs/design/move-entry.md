@@ -8,7 +8,8 @@ Edit entry (phone)                 Edit entry (website)
   Project                            Project   [Electrical       v]
    (Flooring) [Electrical] (Windows)             Flooring
    (New project)                                 Electrical
-                                                 New project
+  ...                                            New project
+  ------------------------------
   This payment stops counting        This payment stops counting
   toward the contract in Flooring.   toward the contract in Flooring.
 
@@ -36,8 +37,12 @@ payments of a bill. Its page is `docs/design/move-entry-server.md` in the server
 | `phone/src/home.tsx` | `moveEntry`; reads both projects again after a move |
 | `phone/src/Form.tsx` | the project field for an entry that exists, the sentence, "Save and move" |
 | `phone/src/sheets.tsx` | opens the entry in its new project |
-| `src/lib/api.ts` | `moveEntry` |
-| `src/components/ExpenseDetailModal.tsx` | the project field, the sentence, "Save and move" |
+| `phone/src/Sheet.tsx` | a line above the Save button that stays in view, for the sentence or an error |
+| `src/lib/move.ts` | what a move does to the old project, and why the server refused one |
+| `src/lib/projectAdmin.ts` | `useMoveEntry` |
+| `src/components/MoveField.tsx` | the project field and the sentence |
+| `src/components/ExpenseDetailModal.tsx` | "Save and move" |
+| `src/pages/ProjectView.tsx` | opens the entry in its new project |
 
 ## Flow
 
