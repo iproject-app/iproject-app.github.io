@@ -15,6 +15,7 @@ export class ServerError extends Error {
 }
 
 const WAIT_MS = 30_000;
+const AT_ONCE_MS = 5_000;
 
 export type Token = () => Promise<string | null>;
 export type Ask = <T>(path: string, body?: unknown) => Promise<T>;
@@ -27,19 +28,31 @@ export async function headers(token: Token): Promise<Record<string, string>> {
 /** GET without a body, POST with one. */
 export function asker(token: Token): Ask {
   return async <T,>(path: string, body?: unknown): Promise<T> => {
-    const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), WAIT_MS);
+    const sent = { ...(await headers(token)), 'Content-Type': 'application/json' };
+    const once = async (): Promise<T> => {
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), WAIT_MS);
+      try {
+        const response = await fetch(`${SERVER}${path}`, {
+          method: body === undefined ? 'GET' : 'POST',
+          headers: sent,
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: stop.signal,
+        });
+        if (!response.ok) throw new ServerError(response.status);
+        return (await response.json()) as T;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const began = Date.now();
     try {
-      const response = await fetch(`${SERVER}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: { ...(await headers(token)), 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: stop.signal,
-      });
-      if (!response.ok) throw new ServerError(response.status);
-      return (await response.json()) as T;
-    } finally {
-      clearTimeout(timer);
+      return await once();
+    } catch (error) {
+      // The phone closes connections while the app is away, so the first request
+      // after that can fail at once. A change is not repeated: it may have arrived.
+      if (body !== undefined || error instanceof ServerError || Date.now() - began > AT_ONCE_MS) throw error;
+      return once();
     }
   };
 }

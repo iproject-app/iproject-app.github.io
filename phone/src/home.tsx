@@ -10,6 +10,7 @@ import { SignedOut } from './signin';
 
 const READ_MS = 30_000;
 const POLL_MS = 2000;
+const OFFLINE_MS = 5000;
 const CHOSEN_KEY = 'chosen-projects';
 
 export type Loaded = ProjectData & { revision?: number };
@@ -178,6 +179,22 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
     });
     return () => watch.remove();
   }, [refresh]);
+
+  // The message about the connection goes away by itself.
+  useEffect(() => {
+    if (!offline) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const tick = async () => {
+      if (AppState.currentState !== 'background') await refresh();
+      if (!stopped) timer = setTimeout(tick, OFFLINE_MS);
+    };
+    timer = setTimeout(tick, OFFLINE_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [offline, refresh]);
 
   const busy = inbox.some(isBusy);
   useEffect(() => {

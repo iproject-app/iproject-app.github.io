@@ -178,6 +178,42 @@ test('what WhatsApp shares goes to the project that was picked, once it is read'
   await waitFor(() => expect(posts('/api/inbox/new')[0]?.body).toEqual({ projectSlug: 'flooring' }));
 });
 
+test('one dropped request does not say that there is no connection', async () => {
+  const dropped = new Set<string>();
+  meanwhile = (path) => {
+    if (dropped.has(path)) return;
+    dropped.add(path);
+    throw new TypeError('Network request failed');
+  };
+  await render(<App />);
+  expect(await screen.findByRole('button', { name: /^Flooring/ })).toBeTruthy();
+  await waitFor(() => expect(calls.filter((c) => c.path === '/api/inbox')).toHaveLength(2));
+  expect(screen.queryByText(/No connection/)).toBeNull();
+});
+
+test('the message about the connection goes away when the server answers again', async () => {
+  let down = true;
+  meanwhile = (path) => {
+    if (down && path === '/api/inbox') throw new TypeError('Network request failed');
+  };
+  await render(<App />);
+  expect(await screen.findByText(/No connection/)).toBeTruthy();
+  down = false;
+  await waitFor(() => expect(screen.queryByText(/No connection/)).toBeNull());
+}, 15_000);
+
+test('a change is never sent twice by itself', async () => {
+  await openEntry();
+  meanwhile = (path, body) => {
+    if (body && path.startsWith('/api/data')) throw new TypeError('Network request failed');
+  };
+  await press('Edit');
+  await fireEvent.changeText(await screen.findByLabelText('Amount, R$'), '4.100,50');
+  await press('Save');
+  await waitFor(() => expect(posts('/api/data')).toHaveLength(1));
+  expect(projects.flooring.expenses[0].amount).toBe(4000);
+});
+
 test('a receipt that is not sent stays in the list and can be sent again', async () => {
   mockShared.now = [{ contentUri: 'file:///one.jpg', contentType: 'image', contentMimeType: 'image/jpeg', originalName: 'one.jpg' }];
   meanwhile = (path, body) => (path === '/api/inbox' && body ? 500 : undefined);
