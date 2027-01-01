@@ -38,7 +38,8 @@ under "Ready". A failed receipt is listed under "Needs a look" with "Try again".
 | Question | Asked when | Answers |
 |---|---|---|
 | You already entered this payment | The transaction ID or the file matches an entry, or another receipt in the inbox | Discard this copy, keep both |
-| This may already be entered | The amount and date match, and one of the two has no transaction ID | Discard this copy, keep both |
+| Is this the same payment? | The amount and date match and the transaction IDs cannot be compared, or the amount matches and the IDs differ by a character or two | Discard this copy, keep both |
+| Some details are missing | The payee, amount or date could not be read | Fill them in |
 | Which date is this? | The day and month can be swapped, and neither a Pix transaction ID nor the currency settles it | The two dates |
 | Has this been paid? | The document is an order, a quote or an invoice, or its items do not add up to its total | Save as a payment, save as a bill |
 | Which project is this for? | The payee has no earlier payment in any project | The caller's projects |
@@ -46,6 +47,9 @@ under "Ready". A failed receipt is listed under "Needs a look" with "Try again".
 - Two payments of the same amount with different transaction IDs are different payments. No question
   is asked.
 - A Pix transaction ID contains the payment date, so it settles which number is the month.
+- "Keep both" settles that pair only. A match with another payment is still asked about.
+- Questions are worked out each time the list is read, so discarding one copy clears the question on
+  the other.
 - The suggested project is the one where the payee was paid most recently.
 
 ## Data model
@@ -61,19 +65,23 @@ erDiagram
         text subject "who added it"
         text project_slug FK "empty until known"
         text status "reading, waiting, failed, saved, discarded"
+        text original_name
         text file_name
+        int read_attempts
         text file_hash
         text transaction_id
         jsonb fields "payee, amount, date, payer, category, description"
-        jsonb questions "what was asked and the answer"
+        jsonb answers "what the person settled"
         text expense_id "set when saved"
+        jsonb saved_entry "compared before an undo"
         timestamptz created_at
         timestamptz updated_at
     }
     receipt_ids {
         text project_slug PK
         text receipt PK "file name in the project"
-        text transaction_id
+        text transaction_id "empty when the receipt shows none"
+        text file_hash
     }
 ```
 
@@ -81,8 +89,9 @@ Both tables are additions. Existing tables are unchanged, so the previous server
 against the database. Files wait in `inbox/` on the data volume and are copied into the project's
 receipts when saved.
 
-An entry whose receipt has no row in `receipt_ids` is read once, the first time a new receipt has the
-same amount. Its transaction ID is then stored.
+The receipt of an existing entry is read once, the first time a new receipt has the same amount. Its
+transaction ID is then stored. Until that is done, the new receipt is listed under "Reading" and
+cannot be saved.
 
 ## Interface
 
@@ -105,21 +114,22 @@ same amount. Its transaction ID is then stored.
 | Server: extraction | Returns the transaction ID, the kind of document and the sum of its items. Accepts PDFs. |
 | `pages/Inbox` | The list, its groups, and "Save N ready". Refreshes every two seconds while files are being read. |
 | `pages/InboxReview` | The receipt beside its fields. On a phone: question, receipt, fields, and a fixed action bar. |
-| `ReceiptDropZone` | Accepts many files. Photos are reduced to 2000 pixels on the long side before they are sent. |
+| `InboxDropZone` | Accepts many files. Photos are reduced to 2000 pixels on the long side before they are sent. |
 | Navigation | Projects and Inbox, with the number of receipts waiting. |
 | `pages/Home` | The drop zone above the projects. |
 
 ## Rules
 
 - **Saving:** the entry, the project's new revision and the item's status are written in one database
-  transaction. A second tap on Save returns the first result.
+  transaction. A second tap on Save returns the first result. Saves take turns, so two members cannot
+  enter the same payment at the same moment.
 - **Open project pages:** a save from the inbox raises the project's revision. A page opened before it
   reloads before its own next save.
 - **Access:** every request is limited to the caller's own items. Suggestions, duplicate checks and
   saves use only projects the caller is a member of. A match in another project is never mentioned.
 - **Restart:** items in `reading` are read again when the server starts.
 - **Model failure:** the file is kept and the item becomes `failed`.
-- **Files:** JPEG, PNG, WebP and PDF, up to 10 MB each.
+- **Files:** JPEG, PNG, WebP and PDF, up to 10 MB each, and 100 receipts waiting per person.
 - **Retention:** the inbox copy of a saved or discarded file is deleted after 30 days. Undo works
   until then, unless the saved entry has been edited.
 - **Bills:** a payment that equals the unpaid amount of exactly one bill in the project is linked to
