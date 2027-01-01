@@ -3,6 +3,8 @@ export interface Project {
   name: string;
   expenseCount: number;
   total: number;
+  /** What the caller may do in it. */
+  role?: 'owner' | 'member' | 'reviewer';
 }
 
 export interface ProjectListResponse {

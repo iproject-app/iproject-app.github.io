@@ -1,4 +1,4 @@
-import { AuthRequest, exchangeCodeAsync, refreshAsync, revokeAsync, TokenError, type TokenResponse } from 'expo-auth-session';
+import { AuthRequest, exchangeCodeAsync, fetchUserInfoAsync, refreshAsync, revokeAsync, TokenError, type TokenResponse } from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 
 const DOMAIN = 'https://dev-ngomqe3vh6l2mszt.us.auth0.com';
@@ -7,12 +7,14 @@ const AUDIENCE = 'https://api.iproject.app';
 export const RETURN_TO = 'app.iproject.phone://auth';
 const KEY = 'session';
 const ASK_KEY = 'ask-who';
+const WHO_KEY = 'who';
 const EARLY_MS = 60_000;
 
 const auth0 = {
   authorizationEndpoint: `${DOMAIN}/authorize`,
   tokenEndpoint: `${DOMAIN}/oauth/token`,
   revocationEndpoint: `${DOMAIN}/oauth/revoke`,
+  userInfoEndpoint: `${DOMAIN}/userinfo`,
 };
 
 interface Session {
@@ -68,6 +70,7 @@ export async function signIn(): Promise<boolean> {
     ),
   );
   await SecureStore.deleteItemAsync(ASK_KEY);
+  await SecureStore.deleteItemAsync(WHO_KEY);
   return true;
 }
 
@@ -75,6 +78,7 @@ export async function signOut(): Promise<void> {
   const refresh = session?.refresh;
   session = null;
   await SecureStore.deleteItemAsync(KEY);
+  await SecureStore.deleteItemAsync(WHO_KEY);
   await SecureStore.setItemAsync(ASK_KEY, '1');
   if (refresh) await revokeAsync({ clientId: CLIENT, token: refresh }, auth0).catch(() => undefined);
 }
@@ -101,4 +105,24 @@ export async function accessToken(): Promise<string> {
     refreshing = null;
   });
   return refreshing;
+}
+
+export interface Who {
+  name: string;
+  email: string;
+}
+
+/** Who signed in. Asked once, and then kept, so that it is there without a
+ *  connection. */
+export async function who(): Promise<Who> {
+  const kept = await SecureStore.getItemAsync(WHO_KEY);
+  if (kept) return JSON.parse(kept) as Who;
+  const info = await fetchUserInfoAsync({ accessToken: await accessToken() }, auth0);
+  const email = String(info.email ?? '');
+  const name = String(info.name ?? '');
+  // The name of somebody with a password is their email.
+  const found = { name: name === email ? '' : name, email };
+  if (!session) throw new SignedOut();
+  await SecureStore.setItemAsync(WHO_KEY, JSON.stringify(found));
+  return found;
 }

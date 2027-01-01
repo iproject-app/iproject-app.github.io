@@ -14,6 +14,7 @@ import { Form, PickDay, type Filled } from './Form';
 import { useHome, isReady } from './home';
 import { needs } from './lists';
 import { SIDE } from './look';
+import { DeleteCard, PickProject, RenameCard } from './projects';
 import { Peek, Whole } from './Receipt';
 import { headers, inboxFilePath, receiptPath, SERVER } from './server';
 import { Page, Sheet } from './Sheet';
@@ -333,7 +334,7 @@ function InboxSheet({ item, onClose }: { item: InboxItem } & Common) {
     >
       {problem ? <View style={s.note}><Say ask>{problem}</Say></View> : null}
       {question?.type === 'project' ? (
-        <Part title="The project"><Chips of={(projects ?? []).map((p) => ({ id: p.slug, label: p.name }))} now={null} onPick={(projectSlug) => answer({ projectSlug })} /></Part>
+        <Part title="The project"><PickProject now={null} onPick={(projectSlug) => answer({ projectSlug })} /></Part>
       ) : null}
       {question?.type === 'date' ? (
         <Part title="The date"><Chips of={question.options.map((id) => ({ id, label: longDay(id) }))} now={null} onPick={(date) => answer({ answers: { date } })} /></Part>
@@ -375,7 +376,12 @@ function Tall(what: { path: string; isPdf: boolean }) {
 }
 
 function ProjectSheet({ project, onClose, onAdd, show, back }: { project: ProjectData } & Common) {
-  const [page, setPage] = useState(false);
+  const { projects } = useHome();
+  const [page, setPage] = useState<'contract' | 'name' | 'delete' | null>(null);
+  const leave = () => setPage(null);
+  // An older server says no role. It refuses by itself what is not allowed.
+  const role = projects?.find((p) => p.slug === project.slug)?.role ?? 'owner';
+  const empty = !project.expenses.length && !contractOf(project);
   const all = project.expenses;
   const contract = contractOf(project);
   const due = all.filter((e) => isBill(e) && remainingOnBill(e, all) > 0);
@@ -385,18 +391,30 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
   return (
     <Sheet
       title={project.name}
-      why={`${count(all.length, 'entry', 'entries')}, ${withReceipt === all.length ? 'all with a receipt' : `${withReceipt || 'none'} with a receipt`}.`}
+      why={!all.length ? 'Nothing here yet.' : `${count(all.length, 'entry', 'entries')}, ${withReceipt === all.length ? 'all with a receipt' : `${withReceipt || 'none'} with a receipt`}.`}
       money={['Paid ', money(totalSpent(all)), toGo > 0 ? `, ${money(toGo)} to go` : '']}
       back={back}
       onClose={onClose}
-      actions={
+      actions={empty ? null : (
         <>
           <Act main label="Add receipts" onPress={onAdd} />
-          {contract ? null : <Act label="Add a contract" onPress={() => setPage(true)} />}
+          {contract ? null : <Act label="Add a contract" onPress={() => setPage('contract')} />}
         </>
+      )}
+      page={
+        page === 'contract' ? <ContractForm project={project} back={{ to: project.name, onPress: leave }} />
+          : page === 'name' ? <RenameCard project={project} onClose={leave} />
+            : page === 'delete' ? <DeleteCard project={project} onDeleted={onClose} onClose={leave} />
+              : null
       }
-      page={page ? <ContractForm project={project} back={{ to: project.name, onPress: () => setPage(false) }} /> : null}
     >
+      {empty ? (
+        <>
+          <Part title="Start here" />
+          <Sub title="Add a contract" note="A price and the dates" onPress={() => setPage('contract')} />
+          <Sub title="Add receipts" note="Photos, files, or from another app" onPress={onAdd} />
+        </>
+      ) : null}
       {contract ? (
         <>
           <Part title="Contract" />
@@ -407,6 +425,13 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
       {due.map((e) => <Sub key={e.id} title={e.payee || 'No name'} note={e.description || e.category} amount={money(remainingOnBill(e, all))} onPress={() => show({ kind: 'entry', slug: project.slug, id: e.id })} />)}
       {kinds.length ? <Part title="Where it went" /> : null}
       <Lines of={kinds.map(({ category, total }) => ({ key: category, label: category, value: money(total) }))} />
+      {role === 'owner' ? (
+        <>
+          <Part title="This project" />
+          <Sub title="Name" note={project.name} onPress={() => setPage('name')} />
+          <Sub gone title="Delete project" note={all.length ? 'Asks first' : 'Nothing in it yet'} onPress={() => setPage('delete')} />
+        </>
+      ) : null}
     </Sheet>
   );
 }
