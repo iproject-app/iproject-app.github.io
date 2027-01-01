@@ -25,7 +25,7 @@
       ["expo-image-picker", { "photosPermission": "iproject adds the receipts that you choose.", "cameraPermission": false, "microphonePermission": false }],
       "./share-team.js",
       ["expo-sharing", { "ios": { "enabled": true, "activationRule": { "supportsImageWithMaxCount": 30, "supportsFileWithMaxCount": 30 } } }],
-      ["expo-splash-screen", { "backgroundColor": "#ffffff", "image": "./assets/icon.png", "imageWidth": 96 }]
+      ["expo-splash-screen", { "backgroundColor": "#ffffff", "image": "./assets/opening.png", "imageWidth": 96 }]
     ]
   }
 }
