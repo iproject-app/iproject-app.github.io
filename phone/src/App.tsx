@@ -9,35 +9,37 @@ import { Act, Say } from './bits';
 import { isPdf, keepCopy, type Picked } from './files';
 import { HomeProvider, useHome } from './home';
 import { Foot, InboxList, ProjectList, Projects, Search } from './lists';
-import { font, LookContext, looks, SIDE, useLook } from './look';
+import { font, LookContext, looks, SIDE, useLook, type LookName } from './look';
+import { NewProjectCard } from './projects';
 import { SIGNS_IN } from './server';
 import { SheetFor, titleOf, TypeIn } from './sheets';
 import { Covered } from './Sheet';
 import type { Shown } from './shown';
 import { accessToken, recall, signIn, signOut } from './signin';
+import { useWho, You, YouCard } from './you';
 
 const LOOK_KEY = 'look';
 const noToken = async () => null;
 
 export function App() {
-  const [dark, setDark] = useState(false);
+  const [name, setName] = useState<LookName>('white');
   const [inside, setInside] = useState<boolean | null>(SIGNS_IN ? null : true);
   useEffect(() => {
-    void SecureStore.getItemAsync(LOOK_KEY).then((kept) => setDark(kept === 'black'), () => undefined);
+    void SecureStore.getItemAsync(LOOK_KEY).then((kept) => { if (kept && kept in looks) setName(kept as LookName); }, () => undefined);
     if (SIGNS_IN) void recall().then(setInside, () => setInside(false));
   }, []);
   const leave = useCallback(() => setInside(false), []);
-  const change = () => {
-    void SecureStore.setItemAsync(LOOK_KEY, dark ? 'white' : 'black');
-    setDark(!dark);
+  const change = (next: LookName) => {
+    void SecureStore.setItemAsync(LOOK_KEY, next);
+    setName(next);
   };
   return (
     <SafeAreaProvider>
-      <LookContext.Provider value={dark ? looks.black : looks.white}>
-        <StatusBar style={dark ? 'light' : 'dark'} />
+      <LookContext.Provider value={looks[name]}>
+        <StatusBar style={looks[name].dark ? 'light' : 'dark'} />
         {inside === null ? null : inside ? (
           <HomeProvider token={SIGNS_IN ? accessToken : noToken} onSignedOut={leave}>
-            <Inside dark={dark} onLook={change} onSignOut={() => void signOut().finally(leave)} />
+            <Inside now={name} onLook={change} onSignOut={() => void signOut().finally(leave)} />
           </HomeProvider>
         ) : (
           <Door onIn={() => setInside(true)} />
@@ -73,15 +75,16 @@ function Door({ onIn }: { onIn: () => void }) {
   );
 }
 
-function Inside({ dark, onLook, onSignOut }: { dark: boolean; onLook: () => void; onSignOut: () => void }) {
+function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: LookName) => void; onSignOut: () => void }) {
   const look = useLook();
   const inset = useSafeAreaInsets();
-  const { inbox, sending, open, send, told, tell, undo } = useHome();
+  const { inbox, sending, open, projects, send, told, tell, undo } = useHome();
+  const of = useWho();
   const [tab, setTab] = useState<'projects' | 'inbox'>('projects');
   const [slug, setSlug] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [sheets, setSheets] = useState<Shown[]>([]);
-  const [over, setOver] = useState<'add' | 'camera' | 'type' | null>(null);
+  const [over, setOver] = useState<'add' | 'camera' | 'type' | 'new' | 'you' | null>(null);
   const shared = useShared();
 
   const top = sheets.at(-1);
@@ -123,6 +126,15 @@ function Inside({ dark, onLook, onSignOut }: { dark: boolean; onLook: () => void
   };
   const covered = Boolean(top || over || shared.files.length);
 
+  // A project that was deleted, here or somewhere else, closes.
+  const gone = (which: string) => projects !== null && !open[which] && !projects.some((p) => p.slug === which);
+  const lost = slug !== null && gone(slug);
+  const lostSheet = top !== undefined && top.kind !== 'inbox' && gone(top.slug);
+  useEffect(() => {
+    if (lost) setSlug(null);
+    if (lostSheet) setSheets([]);
+  }, [lost, lostSheet]);
+
   useEffect(() => {
     if (!told) return;
     const timer = setTimeout(() => tell(null), told.undo ? 8000 : 4000);
@@ -140,12 +152,8 @@ function Inside({ dark, onLook, onSignOut }: { dark: boolean; onLook: () => void
           <Projects
             onOpen={setSlug}
             onSearch={() => setSearching(true)}
-            foot={
-              <View style={s.settings}>
-                <Small label={dark ? 'Use a white background' : 'Use a black background'} onPress={onLook} />
-                {SIGNS_IN ? <Small label="Sign out" onPress={onSignOut} /> : null}
-              </View>
-            }
+            onNew={() => setOver('new')}
+            you={<You of={of} onPress={() => setOver('you')} />}
           />
         )}
         <Foot
@@ -186,6 +194,17 @@ function Inside({ dark, onLook, onSignOut }: { dark: boolean; onLook: () => void
       </Covered.Provider>
       <Covered.Provider value={shared.files.length > 0}>
       {over === 'add' ? <AddCard onPick={(way) => void pick(way)} onClose={() => setOver(null)} /> : null}
+      {over === 'you' ? <YouCard of={of} now={now} onLook={onLook} onSignOut={onSignOut} onClose={() => setOver(null)} /> : null}
+      {over === 'new' ? (
+        <NewProjectCard
+          onClose={() => setOver(null)}
+          onMade={(made) => {
+            setOver(null);
+            setSlug(made);
+            show({ kind: 'project', slug: made });
+          }}
+        />
+      ) : null}
       {over === 'camera' ? (
         <Camera
           onShot={(file) => send([file], project ?? undefined)}
@@ -231,15 +250,6 @@ function Inside({ dark, onLook, onSignOut }: { dark: boolean; onLook: () => void
   );
 }
 
-function Small({ label, onPress }: { label: string; onPress: () => void }) {
-  const look = useLook();
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={s.small}>
-      <Text style={[s.smallText, { color: look.soft }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 /** The receipts that another app shared with this one. */
 function useShared(): { files: Picked[]; reading: boolean; clear: () => void } {
   const { resolvedSharedPayloads, clearSharedPayloads, isResolving, refreshSharePayloads } = useIncomingShare();
@@ -261,9 +271,6 @@ const s = StyleSheet.create({
   line: { flexDirection: 'row', marginTop: 16 },
   door: { flex: 1, paddingHorizontal: SIDE },
   name: { fontFamily: font.bold, fontSize: 44, letterSpacing: -1, marginBottom: 6 },
-  settings: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingTop: 24 },
-  small: { minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' },
-  smallText: { fontFamily: font.bold, fontSize: 16 },
   told: { position: 'absolute', left: 20, right: 20, minHeight: 54, borderRadius: 27, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, gap: 12 },
   toldText: { fontFamily: font.bold, fontSize: 17 },
   under: { textDecorationLine: 'underline' },

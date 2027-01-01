@@ -3,8 +3,8 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { categorySuggestions } from '../../src/lib/categories';
 import { Act, Chips, Field, Label, Say } from './bits';
-import { useHome } from './home';
 import { font, SIDE, useLook } from './look';
+import { PickProject } from './projects';
 import { Page } from './Sheet';
 import { longDay, readAmount, sign, toDate, toISO, typedAmount } from './words';
 
@@ -42,7 +42,6 @@ interface Props {
 
 /** The same form types an entry in, changes one, and corrects a receipt. */
 export function Form({ title, back, start, canMove, canBill = true, custom, onSave, extra, explain }: Props) {
-  const { projects } = useHome();
   const [form, setForm] = useState({ ...start, amount: typedAmount(start.amount) });
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -86,7 +85,7 @@ export function Form({ title, back, start, canMove, canBill = true, custom, onSa
           {canMove ? (
             <View style={s.part}>
               <Label>Project</Label>
-              <Chips of={(projects ?? []).map(({ slug, name }) => ({ id: slug, label: name }))} now={form.slug} onPick={(slug) => set({ slug })} />
+              <PickProject now={form.slug} onPick={(slug) => set({ slug })} />
             </View>
           ) : null}
           {canBill ? (
@@ -127,7 +126,7 @@ export function PickDay({ label, value, onPick }: { label: string; value: string
           mode="date"
           display="inline"
           accentColor={look.text}
-          themeVariant={look.back === '#000000' ? 'dark' : 'light'}
+          themeVariant={look.dark ? 'dark' : 'light'}
           value={toDate(value) ?? new Date()}
           onValueChange={(_, date) => onPick(toISO(date))}
         />

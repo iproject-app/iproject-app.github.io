@@ -5,15 +5,17 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => void mockKept.delete(key),
 }));
 const mockRefresh = jest.fn();
+const mockInfo = jest.fn();
 jest.mock('expo-auth-session', () => ({
   AuthRequest: class {},
   TokenError: class TokenError extends Error {},
   exchangeCodeAsync: jest.fn(),
   refreshAsync: (...all: unknown[]) => mockRefresh(...all),
   revokeAsync: jest.fn(async () => true),
+  fetchUserInfoAsync: (...all: unknown[]) => mockInfo(...all),
 }));
 import { TokenError } from 'expo-auth-session';
-import { accessToken, recall, SignedOut, signOut } from '../src/signin';
+import { accessToken, recall, SignedOut, signOut, who } from '../src/signin';
 
 const keep = (until: number, refresh: string | undefined = 'r1') => mockKept.set('session', JSON.stringify({ access: 'a1', refresh, until }));
 beforeEach(() => {
@@ -59,4 +61,15 @@ test('signing out forgets the session', async () => {
   await signOut();
   expect(await recall()).toBe(false);
   await expect(accessToken()).rejects.toThrow(SignedOut);
+});
+
+test('who signed in is asked once, and forgotten at sign-out', async () => {
+  keep(Date.now() + 3_600_000);
+  await recall();
+  mockInfo.mockResolvedValue({ name: 'ana@example.com', email: 'ana@example.com' });
+  expect(await who()).toEqual({ name: '', email: 'ana@example.com' });
+  await who();
+  expect(mockInfo).toHaveBeenCalledTimes(1);
+  await signOut();
+  expect(mockKept.has('who')).toBe(false);
 });

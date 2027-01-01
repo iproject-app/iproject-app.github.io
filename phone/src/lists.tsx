@@ -16,15 +16,19 @@ import { amountOf, count, money, monthOf, shortDay } from './words';
 
 const ROOM_BELOW = 130;
 
-function Top({ title, onSearch, children, back }: { title: string; onSearch: () => void; children?: React.ReactNode; back?: () => void }) {
+function Top({ title, onSearch, children, back, before, after }: { title: string; onSearch: () => void; children?: React.ReactNode; back?: () => void; before?: React.ReactNode; after?: React.ReactNode }) {
   const look = useLook();
   const { offline } = useHome();
   return (
     <View style={[s.top, { borderBottomColor: look.rule }]}>
       {back ? <Back to="Projects" onPress={back} /> : null}
       <View style={s.titleLine}>
-        <Text accessibilityRole="header" numberOfLines={2} style={[s.title, { color: look.text }]}>{title}</Text>
-        <Round filled icon="find" label="Search" onPress={onSearch} />
+        <Text accessibilityRole="header" numberOfLines={back ? 2 : 1} adjustsFontSizeToFit={!back} style={[s.title, { color: look.text }]}>{title}</Text>
+        <View style={s.tools}>
+          {before}
+          <Round filled icon="find" label="Search" onPress={onSearch} />
+          {after}
+        </View>
       </View>
       {children}
       {offline ? <Text style={[s.offline, { color: look.ask }]}>No connection. This may be out of date.</Text> : null}
@@ -48,7 +52,7 @@ function usePull(ask: () => Promise<void>) {
   );
 }
 
-export function Projects({ onOpen, onSearch, foot }: { onOpen: (slug: string) => void; onSearch: () => void; foot: React.ReactElement }) {
+export function Projects({ onOpen, onSearch, onNew, you }: { onOpen: (slug: string) => void; onSearch: () => void; onNew: () => void; you: React.ReactNode }) {
   const { projects, open, offline, refresh, loadAll } = useHome();
   const pull = usePull(refresh);
   // The list has no money owed, so the projects are loaded for it.
@@ -59,7 +63,7 @@ export function Projects({ onOpen, onSearch, foot }: { onOpen: (slug: string) =>
   const due = all.reduce((sum, { slug }) => sum + totalOutstanding(open[slug]?.expenses ?? []), 0);
   return (
     <View style={s.screen}>
-      <Top title="Projects" onSearch={onSearch}>
+      <Top title="Projects" onSearch={onSearch} before={<Chip label="New" on={false} onPress={onNew} />} after={you}>
         {projects && known ? <View style={s.sums}><Facts of={[['Paid', money(paid)], ['Not paid', money(due)]]} /></View> : null}
       </Top>
       <FlatList
@@ -67,8 +71,7 @@ export function Projects({ onOpen, onSearch, foot }: { onOpen: (slug: string) =>
         keyExtractor={({ slug }) => slug}
         refreshControl={pull}
         contentContainerStyle={{ paddingBottom: ROOM_BELOW }}
-        ListEmptyComponent={projects ? <Empty>No projects yet. Make the first one on iproject.app.</Empty> : offline ? <Empty>The projects did not load. Pull down to try again.</Empty> : <ActivityIndicator style={s.wait} />}
-        ListFooterComponent={foot}
+        ListEmptyComponent={projects ? <Empty>No projects yet. Tap New to make the first one.</Empty> : offline ? <Empty>The projects did not load. Pull down to try again.</Empty> : <ActivityIndicator style={s.wait} />}
         renderItem={({ item }) => {
           const entries = open[item.slug]?.expenses;
           const owed = entries ? totalOutstanding(entries) : 0;
@@ -263,8 +266,8 @@ export function Search({ onClose, show, onProject }: { onClose: () => void; show
           autoCorrect={false}
           returnKeyType="search"
           clearButtonMode="while-editing"
-          keyboardAppearance={look.back === '#000000' ? 'dark' : 'light'}
-          style={[s.seekBox, { backgroundColor: look.quiet, color: look.text }]}
+          keyboardAppearance={look.dark ? 'dark' : 'light'}
+          style={[s.seekBox, { backgroundColor: look.low, color: look.text }]}
         />
         <Pressable accessibilityRole="button" onPress={onClose} hitSlop={8} style={s.cancel}>
           <Text style={[s.cancelText, { color: look.text }]}>Cancel</Text>
@@ -316,7 +319,7 @@ export function Foot({ at, waiting, onProjects, onInbox, onAdd }: { at: 'project
   );
   return (
     <View pointerEvents="box-none" style={[s.foot, { paddingBottom: Math.max(inset.bottom, 20) }]}>
-      <View style={[s.tabs, { backgroundColor: look.quiet }]}>
+      <View style={[s.tabs, { backgroundColor: look.low }]}>
         {tab('projects', 'Projects', onProjects)}
         {tab('inbox', waiting ? `Inbox ${waiting}` : 'Inbox', onInbox)}
       </View>
@@ -334,6 +337,7 @@ const s = StyleSheet.create({
   top: { paddingHorizontal: SIDE, paddingBottom: 14, borderBottomWidth: 1 },
   titleLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   title: { flexShrink: 1, fontFamily: font.bold, fontSize: 34, lineHeight: 42, letterSpacing: -0.7 },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   offline: { fontFamily: font.bold, fontSize: 15, marginTop: 8 },
   sums: { marginTop: 6, marginRight: 90 },
   sumLine: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 14, marginTop: 6 },

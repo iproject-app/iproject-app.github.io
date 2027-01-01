@@ -3,11 +3,16 @@ import type { InboxItem } from '../../src/lib/inboxItem';
 import type { ProjectData } from '../../src/lib/types';
 
 const mockShared = { now: [] as object[], clear: jest.fn() };
+const mockKept = new Map<string, string>();
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: async (key: string) => mockKept.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => void mockKept.set(key, value),
+}));
 jest.mock('expo-sharing', () => ({
   shareAsync: jest.fn(),
   useIncomingShare: () => ({ resolvedSharedPayloads: mockShared.now, clearSharedPayloads: mockShared.clear, isResolving: false, refreshSharePayloads: jest.fn() }),
 }));
-jest.mock('../src/signin', () => ({ recall: async () => true, accessToken: async () => 'token', signIn: jest.fn(), signOut: jest.fn(), SignedOut: class extends Error {} }));
+jest.mock('../src/signin', () => ({ recall: async () => true, accessToken: async () => 'token', signIn: jest.fn(), signOut: jest.fn(async () => undefined), who: async () => ({ name: 'Ana Prado', email: 'ana@example.com' }), SignedOut: class extends Error {} }));
 jest.mock('../src/files', () => ({ ...jest.requireActual('../src/files'), readForSending: async () => 'QUJD', keepCopy: async (file: object) => file }));
 jest.mock('react-native-webview', () => ({ WebView: () => null }));
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
@@ -31,9 +36,25 @@ const waiting = (id: string, more: Partial<InboxItem> = {}): InboxItem => ({
   ...more,
 });
 
+function make(name: string) {
+  const slug = name.toLowerCase().replace(/\W+/g, '-');
+  projects[slug] = { slug, name, currency: 'BRL', customCategories: [], contacts: [], expenses: [], revision: 1 };
+  return { slug, name };
+}
+
 function answer(path: string, body: never): object {
+  if (path === '/api/projects' && body) return make((body as { name: string }).name);
   if (path === '/api/projects') return { projects: Object.values(projects).map((p) => ({ slug: p.slug, name: p.name, expenseCount: p.expenses.length, total: 0 })) };
-  const slug = /project=(\w+)/.exec(path)?.[1];
+  const [, one, action_] = /projects\/([\w-]+)\/(\w+)/.exec(path) ?? [];
+  if (action_ === 'rename') {
+    projects[one] = { ...projects[one], name: (body as { name: string }).name, revision: projects[one].revision + 1 };
+    return { slug: one, name: projects[one].name, revision: projects[one].revision };
+  }
+  if (action_ === 'delete') {
+    delete projects[one];
+    return { slug: one };
+  }
+  const slug = /project=([\w-]+)/.exec(path)?.[1];
   if (slug && body) {
     projects[slug] = { ...(body as Saved), revision: projects[slug].revision + 1 };
     return { revision: projects[slug].revision };
@@ -61,6 +82,7 @@ beforeEach(() => {
   projects = { flooring: { slug: 'flooring', name: 'Flooring', currency: 'BRL', customCategories: [], contacts: [], plannedLabor: 48000, expenses: [entry], revision: 1 } };
   inbox = [];
   calls = [];
+  mockKept.clear();
   meanwhile = null;
   mockShared.now = [];
   mockShared.clear.mockReset().mockImplementation(() => (mockShared.now = []));
@@ -223,4 +245,138 @@ test('a receipt that is not sent stays in the list and can be sent again', async
   meanwhile = null;
   await press(/^one.jpg, Not sent/);
   expect(await screen.findByText('Reading 1')).toBeTruthy();
+});
+
+const named = (name: string) => Object.values(projects).filter((p) => p.name === name);
+
+test('a new project opens as soon as it is made', async () => {
+  await render(<App />);
+  await press('New');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), ' Garden wall ');
+  await press('Create');
+  expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+  expect(screen.getByText('Start here')).toBeTruthy();
+  expect(posts('/api/projects').map((c) => c.body)).toEqual([{ name: 'Garden wall' }]);
+});
+
+test('a project whose answer is lost is not made a second time', async () => {
+  await render(<App />);
+  await press('New');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), 'Garden wall');
+  meanwhile = (path, body) => {
+    if (path !== '/api/projects' || !body) return;
+    make('Garden wall');
+    throw new TypeError('Network request failed');
+  };
+  await press('Create');
+  expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+  expect(posts('/api/projects')).toHaveLength(1);
+});
+
+test('a project that is not made says so and keeps its name', async () => {
+  await render(<App />);
+  await press('New');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), 'Flooring');
+  expect(screen.getByText('You have another project with this name.')).toBeTruthy();
+  meanwhile = (path, body) => (path === '/api/projects' && body ? 500 : undefined);
+  await press('Create');
+  expect(await screen.findByText(/^That did not work/)).toBeTruthy();
+  expect(screen.getByDisplayValue('Flooring')).toBeTruthy();
+});
+
+test('what WhatsApp shares can go to a project that does not exist yet', async () => {
+  mockShared.now = [{ contentUri: 'file:///one.jpg', contentType: 'image', contentMimeType: 'image/jpeg', originalName: 'one.jpg' }];
+  await render(<App />);
+  await press('New project');
+  await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Garden wall');
+  await press('Create and add');
+  await waitFor(() => expect(posts('/api/inbox')).toHaveLength(1));
+  expect(named('Garden wall')).toHaveLength(1);
+  inbox = [waiting('new', { projectSlug: null, questions: [{ type: 'project' }] })];
+  await waitFor(() => expect(posts('/api/inbox/new')[0]?.body).toEqual({ projectSlug: 'garden-wall' }));
+});
+
+test('a receipt in the inbox can go to a project that does not exist yet', async () => {
+  inbox = [waiting('c', { projectSlug: null, questions: [{ type: 'project' }] })];
+  await render(<App />);
+  await fireEvent.press(await screen.findByText('Inbox 1'));
+  await press(/^Casa Norte/);
+  await press('New project');
+  await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Garden wall');
+  await press('Create the project');
+  expect(await screen.findByRole('button', { name: 'Save to Garden wall' })).toBeTruthy();
+});
+
+const details = async () => {
+  await render(<App />);
+  await press(/^Flooring/);
+  await press('Details');
+};
+
+test('a new name goes on top of what somebody else saved first, and a later save keeps it', async () => {
+  await details();
+  await press(/^Name, Flooring/);
+  await fireEvent.changeText(await screen.findByLabelText('Name of the project'), 'Ground floor');
+  let first = true;
+  meanwhile = (path) => {
+    if (!first || !path.endsWith('/rename')) return;
+    first = false;
+    projects.flooring = { ...projects.flooring, revision: 7, expenses: [entry, { ...entry, id: 'theirs' }] };
+    return 409;
+  };
+  await press('Save');
+  await waitFor(() => expect(projects.flooring.name).toBe('Ground floor'));
+  expect(posts('/rename').map((c) => (c.body as { revision: number }).revision)).toEqual([1, 7]);
+  expect(projects.flooring.expenses).toHaveLength(2);
+  expect((await screen.findAllByText('Ground floor')).length).toBeGreaterThan(0);
+});
+
+test('deleting a project says what goes with it, and closes it', async () => {
+  await details();
+  await press(/^Delete project/);
+  expect(await screen.findByText(/^1 entry and 1 contract go with it\./)).toBeTruthy();
+  expect(projects.flooring).toBeTruthy();
+  await press('Delete');
+  expect(await screen.findByText('Deleted Flooring')).toBeTruthy();
+  expect(projects.flooring).toBeUndefined();
+  expect(await screen.findByText(/^No projects yet/)).toBeTruthy();
+  expect(screen.queryByText(/No connection/)).toBeNull();
+});
+
+test('only an owner can rename or delete a project', async () => {
+  const plain = global.fetch as unknown as (url: string, init: object) => Promise<{ json: () => Promise<{ projects?: object[] }> }>;
+  global.fetch = jest.fn(async (url: string, init: object) => {
+    const response = await plain(url, init);
+    return { ...response, json: async () => {
+      const body = await response.json();
+      return url.endsWith('/api/projects') ? { projects: body.projects?.map((p) => ({ ...p, role: 'member' })) } : body;
+    } };
+  }) as never;
+  await details();
+  expect(await screen.findByText('Where it went')).toBeTruthy();
+  expect(screen.queryByText('This project')).toBeNull();
+});
+
+test('a project that somebody else deleted closes, and is not a lost connection', async () => {
+  projects.pool = { ...projects.flooring, slug: 'pool', name: 'Pool' };
+  await render(<App />);
+  await screen.findByRole('button', { name: /^Flooring/ });
+  delete projects.flooring;
+  meanwhile = (path) => (path.includes('project=flooring') ? 404 : undefined);
+  await press(/^Flooring/);
+  await waitFor(() => expect(screen.queryByText('Flooring')).toBeNull());
+  expect(await screen.findByRole('button', { name: /^Pool/ })).toBeTruthy();
+  expect(screen.queryByText(/No connection/)).toBeNull();
+});
+
+test('the color that is picked is kept for the next time', async () => {
+  const first = await render(<App />);
+  await press('You, color and sign out');
+  expect(await screen.findByText('ana@example.com')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('radio', { name: 'Blue' }));
+  expect(screen.getByRole('radio', { name: 'Blue', checked: true })).toBeTruthy();
+  await first.unmount();
+  await render(<App />);
+  await press('You, color and sign out');
+  expect(await screen.findByRole('radio', { name: 'Blue', checked: true })).toBeTruthy();
 });
