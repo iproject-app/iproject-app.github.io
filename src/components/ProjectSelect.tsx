@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Project } from '../lib/types';
 import { useTranslation } from '../i18n';
 
@@ -8,9 +9,11 @@ interface Props {
   /** Needed when no visible label is attached. */
   label?: string;
   className?: string;
+  /** More options, after the projects. */
+  children?: ReactNode;
 }
 
-export function ProjectSelect({ projects, value, onChange, label, className = '' }: Props) {
+export function ProjectSelect({ projects, value, onChange, label, className = '', children }: Props) {
   const { t } = useTranslation();
   const tone = value
     ? 'border-slate-300 bg-white text-slate-900'
@@ -28,6 +31,7 @@ export function ProjectSelect({ projects, value, onChange, label, className = ''
           {project.name}
         </option>
       ))}
+      {children}
     </select>
   );
 }

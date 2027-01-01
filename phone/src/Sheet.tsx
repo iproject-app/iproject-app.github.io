@@ -171,7 +171,7 @@ export function Card({ title, onClose, children }: { title: string; onClose: () 
 }
 
 /** A full page that comes in from the right, over a sheet. */
-export function Page({ title, back, children, bar }: { title: string; back: { to: string; onPress: () => void }; children: ReactNode; bar?: ReactNode }) {
+export function Page({ title, back, children, bar, note }: { title: string; back: { to: string; onPress: () => void }; children: ReactNode; bar?: ReactNode; /** Stays in view above the bar. */ note?: ReactNode }) {
   const look = useLook();
   const inset = useSafeAreaInsets();
   const covered = useContext(Covered);
@@ -201,7 +201,8 @@ export function Page({ title, back, children, bar }: { title: string; back: { to
       </View>
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-Math.max(inset.bottom - 12, 0)} style={s.grow}>
         {children}
-        {bar ? <View style={[s.bar, { borderTopColor: look.rule, paddingBottom: inset.bottom || 16 }]}>{bar}</View> : null}
+        {note ? <View accessibilityLiveRegion="polite" style={[s.pageNote, { borderTopColor: look.rule }]}>{note}</View> : null}
+        {bar ? <View style={[s.bar, note ? s.noLine : null, { borderTopColor: look.rule, paddingBottom: inset.bottom || 16 }]}>{bar}</View> : null}
       </KeyboardAvoidingView>
     </Animated.View>
   );
@@ -218,6 +219,8 @@ const s = StyleSheet.create({
   money: { fontFamily: font.medium, fontSize: 17, paddingHorizontal: SIDE, paddingTop: 7 },
   amount: { fontFamily: font.bold, fontSize: 22, fontVariant: ['tabular-nums'] },
   scroll: { paddingBottom: 24 },
+  pageNote: { paddingHorizontal: 22, borderTopWidth: 1 },
+  noLine: { borderTopWidth: 0 },
   bar: { flexDirection: 'row', gap: 10, paddingTop: 12, paddingHorizontal: 20, borderTopWidth: 1 },
   pageHead: { paddingHorizontal: SIDE, paddingBottom: 8 },
 });

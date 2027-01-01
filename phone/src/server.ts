@@ -8,9 +8,12 @@ export const SIGNS_IN = !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(SERVER);
 
 export class ServerError extends Error {
   status: number;
-  constructor(status: number) {
+  /** What the server said, when it was JSON. */
+  body: unknown;
+  constructor(status: number, body?: unknown) {
     super(`The server answered ${status}`);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -39,7 +42,7 @@ export function asker(token: Token): Ask {
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: stop.signal,
         });
-        if (!response.ok) throw new ServerError(response.status);
+        if (!response.ok) throw new ServerError(response.status, await response.json().catch(() => undefined));
         return (await response.json()) as T;
       } finally {
         clearTimeout(timer);
