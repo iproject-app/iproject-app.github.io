@@ -63,6 +63,27 @@ jobs:
         with:
           path: dist
 
+  phone:
+    name: Phone app types + tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: phone
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: phone/package-lock.json
+
+      - run: npm ci
+
+      - run: npm run types
+
+      - run: npm test
+
   deploy:
     name: Deploy to GitHub Pages
     needs: test

@@ -1,0 +1,51 @@
+import type { InboxEdit } from '../../src/lib/inboxItem';
+
+/** The address is built into the app. Another one is only for trying it out. */
+export const SERVER = (process.env.EXPO_PUBLIC_SERVER ?? 'https://api.iproject.app').replace(/\/$/, '');
+
+/** A server on this computer runs without sign-in. */
+export const SIGNS_IN = !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(SERVER);
+
+export class ServerError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`The server answered ${status}`);
+    this.status = status;
+  }
+}
+
+const WAIT_MS = 30_000;
+
+export type Token = () => Promise<string | null>;
+export type Ask = <T>(path: string, body?: unknown) => Promise<T>;
+
+export async function headers(token: Token): Promise<Record<string, string>> {
+  const value = await token();
+  return value ? { Authorization: `Bearer ${value}` } : {};
+}
+
+/** GET without a body, POST with one. */
+export function asker(token: Token): Ask {
+  return async <T,>(path: string, body?: unknown): Promise<T> => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), WAIT_MS);
+    try {
+      const response = await fetch(`${SERVER}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { ...(await headers(token)), 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: stop.signal,
+      });
+      if (!response.ok) throw new ServerError(response.status);
+      return (await response.json()) as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export const projectPath = (slug: string) => `/api/data?project=${encodeURIComponent(slug)}`;
+export const receiptPath = (slug: string, name: string) =>
+  `/receipts/${encodeURIComponent(name)}?project=${encodeURIComponent(slug)}`;
+export const inboxFilePath = (id: string) => `/api/inbox/${id}/file`;
+export type { InboxEdit };
