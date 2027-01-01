@@ -3,7 +3,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'playwright-report/**', 'test-results/**'] },
+  { ignores: ['dist/**', 'playwright-report/**', 'test-results/**', 'phone/ios/**', 'phone/metro.config.js', 'phone/share-team.js'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

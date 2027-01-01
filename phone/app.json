@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "iproject",
+    "slug": "iproject",
+    "version": "0.1.0",
+    "scheme": "app.iproject.phone",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "platforms": ["ios"],
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "app.iproject.phone",
+      "appleTeamId": "KRU5V3NCWA",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-status-bar",
+      "expo-web-browser",
+      "@react-native-community/datetimepicker",
+      ["expo-camera", { "cameraPermission": "iproject photographs your receipts.", "microphonePermission": false, "recordAudioAndroid": false }],
+      ["expo-image-picker", { "photosPermission": "iproject adds the receipts that you choose.", "cameraPermission": false, "microphonePermission": false }],
+      "./share-team.js",
+      ["expo-sharing", { "ios": { "enabled": true, "activationRule": { "supportsImageWithMaxCount": 30, "supportsFileWithMaxCount": 30 } } }],
+      ["expo-splash-screen", { "backgroundColor": "#ffffff", "image": "./assets/icon.png", "imageWidth": 96 }]
+    ]
+  }
+}
