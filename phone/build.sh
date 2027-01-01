@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 
 # The Xcode project comes from app.json. It is made again when one of these files changes.
 made=ios/.made-from
-now=$(cat app.json share-team.js package-lock.json assets/icon.png | shasum)
+now=$(cat app.json share-team.js package-lock.json assets/*.png | shasum)
 if [[ ! -f $made || $(cat "$made") != "$now" ]]; then
   npx expo prebuild --platform ios --clean --no-install
   (cd ios && pod install)
