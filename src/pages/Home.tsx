@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { useAuth0 } from '@auth0/auth0-react';
 import { useNavigate } from 'react-router-dom';
 import { useApi } from '../lib/api';
+import { useInbox } from '../lib/inbox';
 import { useProjects } from '../lib/projects';
 import { useTranslation } from '../i18n';
 import { Banner } from '../components/Banner';
+import { InboxDropZone } from '../components/InboxDropZone';
 import { CreateProjectModal } from '../components/CreateProjectModal';
 import { ProjectCard } from '../components/ProjectCard';
 
@@ -14,6 +16,7 @@ export function Home() {
   const navigate = useNavigate();
   const { projects, loading, error } = useProjects();
   const api = useApi();
+  const inbox = useInbox();
   const [subject, setSubject] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -46,6 +49,17 @@ export function Home() {
           {t('home.newProject')}
         </button>
       </header>
+
+      {inbox.available && Boolean(projects?.length) && (
+        <div className="mt-6">
+          <InboxDropZone
+            onFiles={(files) => {
+              inbox.add(files);
+              navigate('/inbox');
+            }}
+          />
+        </div>
+      )}
 
       <section className="mt-6">
         {loading && <Banner>{t('home.loadingProjects')}</Banner>}
