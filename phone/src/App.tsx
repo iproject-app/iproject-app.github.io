@@ -5,10 +5,11 @@ import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddCard, Camera, pickFiles, pickPhotos, ShareCard, type Way } from './adding';
+import { partsOf } from '../../src/lib/subcontracts';
 import { Act, Say } from './bits';
 import { isPdf, keepCopy, type Picked } from './files';
 import { HomeProvider, useHome } from './home';
-import { Foot, InboxList, ProjectList, Projects, Search } from './lists';
+import { Foot, InboxList, ProjectPage, Projects, Search } from './lists';
 import { font, LookContext, looks, SIDE, useLook, type LookName } from './look';
 import { NewProjectCard } from './projects';
 import { SIGNS_IN } from './server';
@@ -81,10 +82,15 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
   const { inbox, sending, open, projects, send, told, tell, undo } = useHome();
   const of = useWho();
   const [tab, setTab] = useState<'projects' | 'inbox'>('projects');
-  const [slug, setSlug] = useState<string | null>(null);
+  const [slug, goTo] = useState<string | null>(null);
+  const [own, setOwn] = useState(false);
+  const setSlug = useCallback((to: string | null, itself = false) => {
+    goTo(to);
+    setOwn(itself);
+  }, []);
   const [searching, setSearching] = useState(false);
   const [sheets, setSheets] = useState<Shown[]>([]);
-  const [over, setOver] = useState<'add' | 'camera' | 'type' | 'new' | 'you' | null>(null);
+  const [over, setOver] = useState<'add' | 'camera' | 'type' | 'new' | 'part' | 'you' | null>(null);
   const shared = useShared();
 
   const top = sheets.at(-1);
@@ -101,7 +107,10 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
     setTab('inbox');
   };
   // A receipt that is added from a project belongs there.
-  const project = top && top.kind !== 'inbox' ? top.slug : tab === 'projects' ? slug : null;
+  const here = top && top.kind !== 'inbox' ? top.slug : tab === 'projects' ? slug : null;
+  // With subcontracts, which of them it is for is a question.
+  const split = (!top || top.kind === 'project') && !own && here !== null && partsOf(projects ?? [], here).length > 0;
+  const project = split ? null : here;
   const pick = async (way: Way) => {
     if (way === 'camera' || way === 'type') return setOver(way);
     try {
@@ -134,7 +143,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
   useEffect(() => {
     if (lost) setSlug(null);
     if (lostSheet) setSheets([]);
-  }, [lost, lostSheet]);
+  }, [lost, lostSheet, setSlug]);
 
   useEffect(() => {
     if (!told) return;
@@ -148,7 +157,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
         {tab === 'inbox' ? (
           <InboxList show={show} onSearch={() => setSearching(true)} />
         ) : slug ? (
-          <ProjectList key={slug} slug={slug} onBack={() => setSlug(null)} onSearch={() => setSearching(true)} show={show} />
+          <ProjectPage key={`${slug}/${own}`} slug={slug} own={own} onOpen={setSlug} onHome={() => setSlug(null)} onNewPart={() => setOver('part')} onSearch={() => setSearching(true)} show={show} />
         ) : (
           <Projects
             onOpen={setSlug}
@@ -197,8 +206,9 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
       <Covered.Provider value={shared.files.length > 0}>
       {over === 'add' ? <AddCard onPick={(way) => void pick(way)} onClose={() => setOver(null)} /> : null}
       {over === 'you' ? <YouCard of={of} now={now} onLook={onLook} onSignOut={onSignOut} onClose={() => setOver(null)} /> : null}
-      {over === 'new' ? (
+      {over === 'new' || over === 'part' ? (
         <NewProjectCard
+          partOf={over === 'part' && slug ? slug : undefined}
           onClose={() => setOver(null)}
           onMade={(made) => {
             setOver(null);

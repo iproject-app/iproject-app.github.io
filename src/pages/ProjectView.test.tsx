@@ -115,7 +115,8 @@ describe('save recovery', () => {
     await user.click(await screen.findByRole('link', { name: /Back Wall/ }));
     expect(await screen.findByRole('button', { name: 'Reload latest' })).toBeInTheDocument();
     expect(within(screen.getByRole('table')).getByText('→ Unsaved item')).toBeInTheDocument();
-    expect(gets).toBe(1);
+    // Once for the project, and once for its amounts on the list.
+    await waitFor(() => expect(gets).toBe(2));
     // Attempt another save after remount; the conflict must still block POST.
     const dialog = await openSettings(user);
     await user.click(dialog.getByRole('button', { name: 'Save changes' }));
@@ -176,7 +177,8 @@ describe('save recovery', () => {
     await waitFor(() => expect(unloadIsPrevented()).toBe(false));
     await user.click(await screen.findByRole('link', { name: /Back Wall/ }));
     expect(await screen.findByText('→ Pending item')).toBeInTheDocument();
-    expect(gets).toBe(2);
+    // Twice for the project, and once for its amounts on the list.
+    await waitFor(() => expect(gets).toBe(3));
   });
 });
 
@@ -268,7 +270,8 @@ describe('review regressions', () => {
     await user.click(await screen.findByRole('link', { name: /Back Wall/ }));
     expect(await within(await screen.findByRole('table')).findByText('Changed while away')).toBeInTheDocument();
     expect(screen.queryByText('Original')).not.toBeInTheDocument();
-    expect(gets).toBe(2);
+    // Twice for the project, and once for its amounts on the list.
+    await waitFor(() => expect(gets).toBe(3));
     expect(unloadIsPrevented()).toBe(false);
   });
 
@@ -293,7 +296,8 @@ describe('review regressions', () => {
     // Simulate a new project with the same slug; no cached conflict or revision.
     await user.click(await screen.findByRole('link', { name: /Back Wall/ }));
     await within(await screen.findByRole('table')).findByText('Original');
-    expect(gets).toBe(2);
+    // Twice for the project, and once for its amounts on the list.
+    await waitFor(() => expect(gets).toBe(3));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

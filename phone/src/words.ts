@@ -12,6 +12,9 @@ export function money(amount: number, currency = 'BRL'): string {
   return `${amount < 0 && cents ? '-' : ''}${sign(currency)} ${whole}${rest ? `,${String(rest).padStart(2, '0')}` : ''}`;
 }
 
+/** 4.000, for a line with more amounts. */
+export const whole = (amount: number) => money(Math.round(amount)).replace('R$ ', '');
+
 /** An entry in its own currency. */
 export const amountOf = (entry: Expense) => money(entry.amount, entry.currency);
 export const sumOf = (entries: Expense[]) => entries.reduce((sum, entry) => sum + toBRL(entry), 0);

@@ -22,7 +22,7 @@ import { App } from '../src/App';
 
 configure({ asyncUtilTimeout: 8000 });
 
-type Saved = ProjectData & { revision: number };
+type Saved = ProjectData & { revision: number; partOf?: string | null };
 let projects: Record<string, Saved>;
 let inbox: InboxItem[];
 let calls: { path: string; body: unknown }[];
@@ -45,12 +45,22 @@ function make(name: string) {
 }
 
 function answer(path: string, body: never): object {
-  if (path === '/api/projects' && body) return make((body as { name: string }).name);
-  if (path === '/api/projects') return { projects: Object.values(projects).map((p) => ({ slug: p.slug, name: p.name, expenseCount: p.expenses.length, total: 0 })) };
-  const [, one, action_] = /projects\/([\w-]+)\/(\w+)/.exec(path) ?? [];
+  if (path === '/api/projects' && body) {
+    const { name, partOf } = body as { name: string; partOf?: string };
+    const made = make(name);
+    if (partOf) projects[made.slug].partOf = partOf;
+    return made;
+  }
+  if (path === '/api/projects') return { projects: Object.values(projects).map((p) => ({ slug: p.slug, name: p.name, expenseCount: p.expenses.length, total: 0, role: 'owner', ...('partOf' in p ? { partOf: p.partOf } : {}) })) };
+  const [, one, action_] = /projects\/([\w-]+)\/([\w-]+)/.exec(path) ?? [];
   if (action_ === 'rename') {
     projects[one] = { ...projects[one], name: (body as { name: string }).name, revision: projects[one].revision + 1 };
     return { slug: one, name: projects[one].name, revision: projects[one].revision };
+  }
+  if (action_ === 'part-of') {
+    const { to } = body as { to: string | null };
+    projects[one] = { ...projects[one], partOf: to };
+    return { ok: true, partOf: to };
   }
   if (action_ === 'delete') {
     delete projects[one];
@@ -571,4 +581,128 @@ test('a project that the person may only look at is not in the list', async () =
   await press('Project, Flooring');
   expect(await screen.findByRole('button', { name: 'Electrical' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Roof' })).toBeNull();
+});
+
+/** A house with two subcontracts, and a trip that is not part of it. */
+function house() {
+  const paid = (id: string, amount: number, category: string, date = '2026-10-02') => ({ ...entry, id, amount, category, date });
+  const add = (name: string, partOf: string | null, more: Partial<Saved> = {}) => {
+    const { slug } = make(name);
+    projects[slug] = { ...projects[slug], partOf, ...more };
+  };
+  projects = {};
+  add('Beach house', null);
+  add('Beach house - Flooring', 'beach-house', { expenses: [paid('a', 1000, 'Labor'), paid('b', 400.4, 'Materials')], plannedLabor: 3000 });
+  add('Beach house - Roof', 'beach-house', { expenses: [paid('c', 500, 'Labor')], plannedLabor: 500 });
+  add('Beach house - Gate', 'beach-house');
+  add('Lisbon trip', null, { expenses: [paid('d', 90, 'Food', '2026-05-22')] });
+}
+
+test('the list has one line for a project with its subcontracts, and no total of everything', async () => {
+  house();
+  await render(<App />);
+  expect(await screen.findByRole('button', { name: 'Beach house, R$ 1.900,40, Labor 1.500   Materials 400, R$ 2.000 outstanding' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Lisbon trip, R\$ 90, Last paid May 22/ })).toBeTruthy();
+  expect(screen.queryByText(/Flooring/)).toBeNull();
+  expect(screen.queryByText('Paid')).toBeNull();
+});
+
+test('a project shows its totals and each subcontract, and the way back goes through it', async () => {
+  house();
+  projects['beach-house'].expenses = [{ ...entry, id: 'z', amount: 10, category: 'Tax' }];
+  await render(<App />);
+  await press(/^Beach house/);
+  expect(await screen.findByLabelText('Labor: R$ 1.500')).toBeTruthy();
+  expect(screen.getByLabelText('Other: R$ 10')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Flooring, R$ 1.400,40, Labor 1.000   Materials 400, R$ 2.000 outstanding' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Roof, R$ 500, Labor 500, Contract paid in full' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Gate, R$ 0, Nothing yet' })).toBeTruthy();
+  await press('Outstanding: R$ 2.000');
+  expect(await screen.findByLabelText('Left on contracts: R$ 2.000')).toBeTruthy();
+  expect(screen.getByLabelText('Bills not paid: R$ 0')).toBeTruthy();
+  await press(/^Not in a subcontract/);
+  expect(await screen.findByText('Marcos Pereira')).toBeTruthy();
+  await press('Back to Beach house');
+  await press(/^Flooring/);
+  expect(await screen.findByText('Flooring')).toBeTruthy();
+  await press('Back to Beach house');
+  await press('Back to Projects');
+  expect(await screen.findByRole('button', { name: /^Lisbon trip/ })).toBeTruthy();
+});
+
+test('a new subcontract is made inside its project', async () => {
+  house();
+  await render(<App />);
+  await press(/^Beach house/);
+  await press('New subcontract');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), 'Garden');
+  await press('Create');
+  expect(await screen.findByText('Start here')).toBeTruthy();
+  expect(posts('/api/projects').map((c) => c.body)).toEqual([{ name: 'Garden', partOf: 'beach-house' }]);
+});
+
+test('projects are put in a new one, and those with its name are picked already', async () => {
+  house();
+  for (const one of Object.values(projects)) one.partOf = null;
+  await render(<App />);
+  await press(/^Beach house, /);
+  await press('Details');
+  await press(/^Put projects in it/);
+  expect(await screen.findByRole('checkbox', { name: 'Beach house - Roof', checked: true })).toBeTruthy();
+  expect(screen.getByRole('checkbox', { name: 'Lisbon trip', checked: false })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('checkbox', { name: 'Beach house - Gate' }));
+  await press('Save');
+  expect(await screen.findByText(/^2 subcontracts\./)).toBeTruthy();
+  expect(posts('/part-of').map((c) => [c.path, c.body])).toEqual([
+    ['/api/projects/beach-house-flooring/part-of', { to: 'beach-house' }],
+    ['/api/projects/beach-house-roof/part-of', { to: 'beach-house' }],
+  ]);
+});
+
+test('when some are not saved it says so, and a second try sends only the rest', async () => {
+  house();
+  for (const one of Object.values(projects)) one.partOf = null;
+  await render(<App />);
+  await press(/^Beach house, /);
+  await press('Details');
+  await press(/^Put projects in it/);
+  meanwhile = (path) => (path.includes('roof/part-of') ? 500 : undefined);
+  await press('Save');
+  expect(await screen.findByText(/^Not all of them were saved/)).toBeTruthy();
+  meanwhile = null;
+  calls = [];
+  await press('Save');
+  expect(await screen.findByText(/^3 subcontracts\./)).toBeTruthy();
+  expect(posts('/part-of').map((c) => c.path)).toEqual(['/api/projects/beach-house-roof/part-of']);
+});
+
+test('a subcontract is taken out from its details', async () => {
+  house();
+  await render(<App />);
+  await press(/^Beach house/);
+  await press(/^Roof/);
+  await press('Details');
+  await press('Part of, Beach house');
+  await press('Nothing');
+  await waitFor(() => expect(projects['beach-house-roof'].partOf).toBeNull());
+  expect(await screen.findByRole('button', { name: 'Part of, Nothing' })).toBeTruthy();
+});
+
+test('an older server offers no subcontracts', async () => {
+  await details();
+  expect(await screen.findByText('This project')).toBeTruthy();
+  expect(screen.queryByText('Part of')).toBeNull();
+  expect(screen.queryByText('Put projects in it')).toBeNull();
+});
+
+test('a receipt that is added from a project with subcontracts asks which one', async () => {
+  house();
+  await render(<App />);
+  await press(/^Beach house/);
+  await press('Add receipts');
+  await press(/^Type it in/);
+  await press('Project, none');
+  expect(await screen.findByRole('button', { name: 'Flooring' })).toBeTruthy();
+  await press('Flooring');
+  expect(await screen.findByRole('button', { name: 'Project, Beach house - Flooring' })).toBeTruthy();
 });

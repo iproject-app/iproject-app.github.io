@@ -6,6 +6,7 @@ import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
 import { findBillById, isBill, remainingOnBill } from '../../src/lib/bills';
 import { dividedPayment, moveEffect, moveRefusal } from '../../src/lib/move';
 import { weeklyPayments } from '../../src/lib/payees';
+import { addUp, knowsParts, parentOf, partsOf } from '../../src/lib/subcontracts';
 import { byCategory, totalSpent } from '../../src/lib/summaries';
 import type { Expense, ProjectData } from '../../src/lib/types';
 import { Act, Chips, Field, Label, Lines, Meter, Part, Say, Sub } from './bits';
@@ -15,7 +16,7 @@ import { Form, PickDay, type Filled } from './Form';
 import { useHome, isReady } from './home';
 import { needs } from './lists';
 import { SIDE } from './look';
-import { DeleteCard, ProjectField, RenameCard } from './projects';
+import { DeleteCard, PartOfCard, PartsCard, ProjectField, RenameCard } from './projects';
 import { Peek, Whole } from './Receipt';
 import { headers, inboxFilePath, receiptPath, SERVER, ServerError } from './server';
 import { Page, Sheet } from './Sheet';
@@ -421,34 +422,40 @@ function Tall(what: { path: string; isPdf: boolean }) {
 }
 
 function ProjectSheet({ project, onClose, onAdd, show, back }: { project: ProjectData } & Common) {
-  const { projects } = useHome();
-  const [page, setPage] = useState<'contract' | 'name' | 'delete' | null>(null);
+  const { projects, open } = useHome();
+  const [page, setPage] = useState<'contract' | 'name' | 'partOf' | 'parts' | 'delete' | null>(null);
   const leave = () => setPage(null);
   // An older server says no role. It refuses by itself what is not allowed.
   const role = projects?.find((p) => p.slug === project.slug)?.role ?? 'owner';
-  const empty = !project.expenses.length && !contractOf(project);
-  const all = project.expenses;
+  const known = projects ?? [];
+  const parent = parentOf(known, project.slug);
+  const parts = partsOf(known, project.slug);
+  const family = [project, ...parts.flatMap(({ slug }) => open[slug] ?? [])];
+  const empty = !parts.length && !project.expenses.length && !contractOf(project);
+  const all = family.flatMap((p) => p.expenses);
   const contract = contractOf(project);
-  const due = all.filter((e) => isBill(e) && remainingOnBill(e, all) > 0);
-  const toGo = (contract?.toGo ?? 0) + due.reduce((sum, e) => sum + remainingOnBill(e, all), 0);
+  const due = family.flatMap((p) => p.expenses.filter((e) => isBill(e) && remainingOnBill(e, all) > 0).map((e) => ({ e, slug: p.slug })));
+  const toGo = addUp(family).outstanding;
   const kinds = byCategory(all);
   const withReceipt = all.filter((e) => e.receipt).length;
   return (
     <Sheet
       title={project.name}
-      why={!all.length ? 'Nothing here yet.' : `${count(all.length, 'entry', 'entries')}, ${withReceipt === all.length ? 'all with a receipt' : `${withReceipt || 'none'} with a receipt`}.`}
+      why={`${parts.length ? `${count(parts.length, 'subcontract')}. ` : ''}${!all.length ? 'Nothing here yet.' : `${count(all.length, 'entry', 'entries')}, ${withReceipt === all.length ? 'all with a receipt' : `${withReceipt || 'none'} with a receipt`}.`}`}
       money={['Paid ', money(totalSpent(all)), toGo > 0 ? `, ${money(toGo)} to go` : '']}
       back={back}
       onClose={onClose}
       actions={empty ? null : (
         <>
           <Act main label="Add receipts" onPress={onAdd} />
-          {contract ? null : <Act label="Add a contract" onPress={() => setPage('contract')} />}
+          {contract || parts.length ? null : <Act label="Add a contract" onPress={() => setPage('contract')} />}
         </>
       )}
       page={
         page === 'contract' ? <ContractForm project={project} back={{ to: project.name, onPress: leave }} />
           : page === 'name' ? <RenameCard project={project} onClose={leave} />
+            : page === 'partOf' ? <PartOfCard slug={project.slug} onClose={leave} />
+            : page === 'parts' ? <PartsCard project={project} onClose={leave} />
             : page === 'delete' ? <DeleteCard project={project} onDeleted={onClose} onClose={leave} />
               : null
       }
@@ -467,14 +474,16 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
         </>
       ) : null}
       {due.length ? <Part title="Bills to pay" /> : null}
-      {due.map((e) => <Sub key={e.id} title={e.payee || 'No name'} note={e.description || e.category} amount={money(remainingOnBill(e, all))} onPress={() => show({ kind: 'entry', slug: project.slug, id: e.id })} />)}
+      {due.map(({ e, slug }) => <Sub key={e.id} title={e.payee || 'No name'} note={e.description || e.category} amount={money(remainingOnBill(e, all))} onPress={() => show({ kind: 'entry', slug, id: e.id })} />)}
       {kinds.length ? <Part title="Where it went" /> : null}
       <Lines of={kinds.map(({ category, total }) => ({ key: category, label: category, value: money(total) }))} />
       {role === 'owner' ? (
         <>
           <Part title="This project" />
           <Sub title="Name" note={project.name} onPress={() => setPage('name')} />
-          <Sub gone title="Delete project" note={all.length ? 'Asks first' : 'Nothing in it yet'} onPress={() => setPage('delete')} />
+          {knowsParts(known) && !parts.length ? <Sub title="Part of" note={parent?.name ?? 'Nothing'} onPress={() => setPage('partOf')} /> : null}
+          {knowsParts(known) && !parent ? <Sub title="Put projects in it" note={parts.length ? count(parts.length, 'subcontract') : 'They become its subcontracts'} onPress={() => setPage('parts')} /> : null}
+          <Sub gone title="Delete project" note={parts.length ? 'Its subcontracts stay' : all.length ? 'Asks first' : 'Nothing in it yet'} onPress={() => setPage('delete')} />
         </>
       ) : null}
     </Sheet>

@@ -8,6 +8,7 @@ const PATHS = {
   go: 'M9 5l7 7-7 7',
   back: 'M15 5l-7 7 7 7',
   down: 'M5 9l7 7 7-7',
+  up: 'M5 15l7-7 7 7',
   check: 'M5 12.5l5 5L19.500 7',
   find: 'M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M15.5 15.5L20.5 20.5',
   pen: 'M5 19l1-4L16 5l3 3L9 18z',
@@ -112,17 +113,20 @@ interface RowProps {
   right?: string;
   askNote?: boolean;
   askRight?: boolean;
+  /** A third line. */
+  more?: string;
+  askMore?: boolean;
   onPress?: () => void;
 }
 
 /** One line of a list: who and how much, then what for and when. */
-export function Row({ title, amount, note, right, askNote, askRight, onPress }: RowProps) {
+export function Row({ title, amount, note, right, askNote, askRight, more, askMore, onPress }: RowProps) {
   const look = useLook();
   const ask = { color: look.ask, fontFamily: font.bold };
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={[title, amount, note, right].filter(Boolean).join(', ')}
+      accessibilityLabel={[title, amount, note, right, more].filter(Boolean).join(', ')}
       disabled={!onPress}
       onPress={onPress}
       style={({ pressed }) => [s.row, { borderBottomColor: look.rule }, pressed && { backgroundColor: look.quiet }]}
@@ -135,6 +139,7 @@ export function Row({ title, amount, note, right, askNote, askRight, onPress }: 
         <Text numberOfLines={2} style={[s.rowNote, { color: look.soft }, askNote && ask]}>{note}</Text>
         {right ? <Text style={[s.rowRight, { color: look.soft }, askRight && ask]}>{right}</Text> : null}
       </View>
+      {more ? <Text style={[s.rowRight, { color: look.soft }, askMore && ask]}>{more}</Text> : null}
     </Pressable>
   );
 }

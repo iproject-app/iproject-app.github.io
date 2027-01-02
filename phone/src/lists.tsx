@@ -2,26 +2,27 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { InboxItem } from '../../src/lib/inboxItem';
-import { isBill, remainingOnBill, totalOutstanding } from '../../src/lib/bills';
+import { isBill, remainingOnBill } from '../../src/lib/bills';
 import { byPayee } from '../../src/lib/payees';
 import { totalSpent } from '../../src/lib/summaries';
-import type { Expense } from '../../src/lib/types';
+import { addUp, fullName, grouped, parentOf, partsOf, shortName, some, type Totals } from '../../src/lib/subcontracts';
+import type { Expense, Project, ProjectData } from '../../src/lib/types';
 import { Act, Back, Chip, Empty, Facts, Heading, Icon, Round, Row, Say } from './bits';
 import { contractOf, newestFirst } from './entries';
 import { find } from './find';
 import { isReady, useHome } from './home';
 import { font, SIDE, useLook } from './look';
 import type { Shown } from './shown';
-import { amountOf, count, money, monthOf, shortDay } from './words';
+import { amountOf, count, money, monthOf, shortDay, whole } from './words';
 
 const ROOM_BELOW = 130;
 
-function Top({ title, onSearch, children, back, before, after }: { title: string; onSearch: () => void; children?: React.ReactNode; back?: () => void; before?: React.ReactNode; after?: React.ReactNode }) {
+function Top({ title, onSearch, children, back, before, after }: { title: string; onSearch: () => void; children?: React.ReactNode; back?: { to: string; onPress: () => void }; before?: React.ReactNode; after?: React.ReactNode }) {
   const look = useLook();
   const { offline } = useHome();
   return (
     <View style={[s.top, { borderBottomColor: look.rule }]}>
-      {back ? <Back to="Projects" onPress={back} /> : null}
+      {back ? <Back to={back.to} onPress={back.onPress} /> : null}
       <View style={s.titleLine}>
         <Text accessibilityRole="header" numberOfLines={back ? 2 : 1} adjustsFontSizeToFit={!back} style={[s.title, { color: look.text }]}>{title}</Text>
         <View style={s.tools}>
@@ -58,40 +59,129 @@ export function Projects({ onOpen, onSearch, onNew, you }: { onOpen: (slug: stri
   // The list has no money owed, so the projects are loaded for it.
   useEffect(() => void loadAll(), [loadAll]);
   const all = projects ?? [];
-  const known = all.every(({ slug }) => open[slug]);
-  const paid = all.reduce((sum, { slug, total }) => sum + (open[slug] ? totalSpent(open[slug].expenses) : total), 0);
-  const due = all.reduce((sum, { slug }) => sum + totalOutstanding(open[slug]?.expenses ?? []), 0);
   return (
     <View style={s.screen}>
-      <Top title="Projects" onSearch={onSearch} before={<Chip label="New" on={false} onPress={onNew} />} after={you}>
-        {projects && known ? <View style={s.sums}><Facts of={[['Paid', money(paid)], ['Not paid', money(due)]]} /></View> : null}
-      </Top>
+      <Top title="Projects" onSearch={onSearch} before={<Chip label="New" on={false} onPress={onNew} />} after={you} />
       <FlatList
-        data={all}
-        keyExtractor={({ slug }) => slug}
+        data={grouped(all)}
+        keyExtractor={({ project }) => project.slug}
         refreshControl={pull}
         contentContainerStyle={{ paddingBottom: ROOM_BELOW }}
         ListEmptyComponent={projects ? <Empty>No projects yet. Tap New to make the first one.</Empty> : offline ? <Empty>The projects did not load. Pull down to try again.</Empty> : <ActivityIndicator style={s.wait} />}
-        renderItem={({ item }) => {
-          const entries = open[item.slug]?.expenses;
-          const owed = entries ? totalOutstanding(entries) : 0;
-          return (
-            <Row
-              title={item.name}
-              amount={money(entries ? totalSpent(entries) : item.total)}
-              note={count(entries?.length ?? item.expenseCount, 'entry', 'entries')}
-              right={owed > 0 ? `${money(owed)} not paid` : undefined}
-              askRight
-              onPress={() => onOpen(item.slug)}
-            />
-          );
-        }}
+        renderItem={({ item: { project, parts } }) => (
+          <TotalRow title={project.name} totals={totalsOf([project, ...parts], open)} group={parts.length > 0} onPress={() => onOpen(project.slug)} />
+        )}
       />
     </View>
   );
 }
 
-export function ProjectList({ slug, onBack, onSearch, show }: { slug: string; onBack: () => void; onSearch: () => void; show: (what: Shown) => void }) {
+/** Null until every one of them is loaded. */
+function totalsOf(projects: Project[], open: Record<string, ProjectData>): Totals | null {
+  const all = projects.flatMap(({ slug }) => open[slug] ?? []);
+  return all.length === projects.length ? addUp(all) : null;
+}
+
+/** A project with what was paid, on what, and what is still to pay. */
+function TotalRow({ title, totals, group, onPress }: { title: string; totals: Totals | null; group?: boolean; onPress: () => void }) {
+  if (!totals) return <Row title={title} note="Adding it up" onPress={onPress} />;
+  const { labor, materials, outstanding, last } = totals;
+  const kinds = [labor > 0.5 ? `Labor ${whole(labor)}` : '', materials > 0.5 ? `Materials ${whole(materials)}` : ''].filter(Boolean).join('   ');
+  const first = kinds || (last ? `Last paid ${shortDay(last)}` : '');
+  const owed = some(outstanding) ? `${money(outstanding)} outstanding` : '';
+  const second = owed || (totals.hasContract && !group ? 'Contract paid in full' : '');
+  return (
+    <Row
+      title={title}
+      amount={money(totals.paid)}
+      note={first || second || 'Nothing yet'}
+      askNote={!first && Boolean(owed)}
+      more={first ? second : undefined}
+      askMore={Boolean(owed)}
+      onPress={onPress}
+    />
+  );
+}
+
+interface PageProps {
+  slug: string;
+  /** Only the entries of the project itself, without its subcontracts. */
+  own: boolean;
+  onOpen: (slug: string, own?: boolean) => void;
+  onHome: () => void;
+  onNewPart: () => void;
+  onSearch: () => void;
+  show: (what: Shown) => void;
+}
+
+/** The subcontracts of a project, or its entries when it has none. */
+export function ProjectPage({ slug, own, onOpen, onHome, ...rest }: PageProps) {
+  const { projects } = useHome();
+  const all = projects ?? [];
+  const project = all.find((p) => p.slug === slug);
+  const parts = partsOf(all, slug);
+  const parent = parentOf(all, slug);
+  const home = { to: 'Projects', onPress: onHome };
+  if (project && parts.length && !own) return <PartList project={project} parts={parts} onOpen={onOpen} back={home} {...rest} />;
+  const up = parts.length ? project : parent;
+  return (
+    <ProjectList
+      slug={slug}
+      title={project && parent ? shortName(project.name, parent.name) : undefined}
+      back={up ? { to: up.name, onPress: () => onOpen(up.slug) } : home}
+      onSearch={rest.onSearch}
+      show={rest.show}
+    />
+  );
+}
+
+function PartList({ project, parts, onOpen, back, onNewPart, onSearch, show }: Omit<PageProps, 'slug' | 'own' | 'onHome'> & { project: Project; parts: Project[]; back: { to: string; onPress: () => void } }) {
+  const { open, refresh, loadAll } = useHome();
+  const look = useLook();
+  const pull = usePull(refresh);
+  const [split, setSplit] = useState(false);
+  useEffect(() => void loadAll(), [loadAll]);
+  const totals = totalsOf([project, ...parts], open);
+  const itself = open[project.slug];
+  // Without cents, so that the three stand side by side in one size.
+  const round = (amount: number) => money(Math.round(amount));
+  return (
+    <View style={s.screen}>
+      <Top title={project.name} onSearch={onSearch} back={back}>
+        {totals ? (
+          <View style={s.totals}>
+            <Facts of={[['Paid', round(totals.paid)], ['Labor', round(totals.labor)], ['Materials', round(totals.materials)]]} />
+            <View style={s.sumLine}>
+              <View style={s.sumLeft}>
+                <View style={s.second}>
+                  {some(totals.other) ? <Facts of={[['Other', round(totals.other)]]} /> : null}
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Outstanding: ${round(totals.outstanding)}`} accessibilityHint="Shows bills and contracts" accessibilityState={{ expanded: split }} onPress={() => setSplit(!split)} style={({ pressed }) => [s.owed, pressed && s.pressed]}>
+                    <Facts of={[['Outstanding', round(totals.outstanding)]]} />
+                    <Icon name={split ? 'up' : 'down'} size={16} color={look.soft} />
+                  </Pressable>
+                </View>
+              </View>
+              <Chip label="Details" on={false} onPress={() => show({ kind: 'project', slug: project.slug })} />
+            </View>
+            {split ? <Facts of={[['Bills not paid', money(totals.bills)], ['Left on contracts', money(totals.contracts)]]} /> : null}
+          </View>
+        ) : <ActivityIndicator style={s.adding} />}
+      </Top>
+      <ScrollView refreshControl={pull} contentContainerStyle={{ paddingBottom: ROOM_BELOW }}>
+        {parts.map((part) => (
+          <TotalRow key={part.slug} title={shortName(part.name, project.name)} totals={totalsOf([part], open)} onPress={() => onOpen(part.slug)} />
+        ))}
+        {itself && (itself.expenses.length || itself.plannedLabor) ? <TotalRow title="Not in a subcontract" totals={addUp([itself])} onPress={() => onOpen(project.slug, true)} /> : null}
+        <Pressable accessibilityRole="button" onPress={onNewPart} style={({ pressed }) => [s.newPart, { borderBottomColor: look.rule }, pressed && { backgroundColor: look.quiet }]}>
+          <Icon name="plus" size={22} />
+          <Text style={[s.newPartText, { color: look.text }]}>New subcontract</Text>
+        </Pressable>
+      </ScrollView>
+    </View>
+  );
+}
+
+function ProjectList({ slug, title, back, onSearch, show }: { slug: string; title?: string; back: { to: string; onPress: () => void }; onSearch: () => void; show: (what: Shown) => void }) {
   const { open, projects, load, offline } = useHome();
   const [who, setWho] = useState('');
   const project = open[slug];
@@ -110,7 +200,7 @@ export function ProjectList({ slug, onBack, onSearch, show }: { slug: string; on
 
   return (
     <View style={s.screen}>
-      <Top title={project?.name ?? projects?.find((p) => p.slug === slug)?.name ?? ''} onSearch={onSearch} back={onBack}>
+      <Top title={title ?? project?.name ?? projects?.find((p) => p.slug === slug)?.name ?? ''} onSearch={onSearch} back={back}>
         {project ? (
           <>
             <View style={s.sumLine}>
@@ -246,7 +336,9 @@ export function Search({ onClose, show, onProject }: { onClose: () => void; show
   const [text, setText] = useState('');
   useEffect(() => void loadAll(), [loadAll]);
   const all = useMemo(() => Object.values(open), [open]);
-  const found = useMemo(() => find(text, all, inbox), [text, all, inbox]);
+  const names = useMemo(() => new Map(projects?.map((p) => [p.slug, fullName(p, projects)])), [projects]);
+  const nameOf = ({ slug, name }: ProjectData) => names.get(slug) ?? name;
+  const found = useMemo(() => find(text, all.map((p) => ({ ...p, name: names.get(p.slug) ?? p.name })), inbox), [text, all, inbox, names]);
   const waiting = projects !== null && projects.some(({ slug }) => !open[slug]);
   const tries = useMemo(() => {
     const people = byPayee(all.flatMap((p) => p.expenses)).filter((row) => row.payee).slice(0, 3).map((row) => row.payee);
@@ -282,11 +374,11 @@ export function Search({ onClose, show, onProject }: { onClose: () => void; show
           </>
         )}
         {found.projects.length ? <Heading>Projects</Heading> : null}
-        {found.projects.map((p) => <Row key={p.slug} title={p.name} amount={money(totalSpent(p.expenses))} note={count(p.expenses.length, 'entry', 'entries')} onPress={() => onProject(p.slug)} />)}
+        {found.projects.map((p) => <Row key={p.slug} title={nameOf(p)} amount={money(totalSpent(p.expenses))} note={count(p.expenses.length, 'entry', 'entries')} onPress={() => onProject(p.slug)} />)}
         {found.contracts.length ? <Heading>Contracts</Heading> : null}
         {found.contracts.map((p) => {
           const contract = contractOf(p);
-          return contract ? <Row key={p.slug} title={p.name} amount={money(contract.agreed)} note={`${money(contract.paid)} paid`} onPress={() => show({ kind: 'contract', slug: p.slug })} /> : null;
+          return contract ? <Row key={p.slug} title={nameOf(p)} amount={money(contract.agreed)} note={`${money(contract.paid)} paid`} onPress={() => show({ kind: 'contract', slug: p.slug })} /> : null;
         })}
         {found.inbox.length ? <Heading>In the inbox</Heading> : null}
         {found.inbox.map((item) => (
@@ -301,7 +393,7 @@ export function Search({ onClose, show, onProject }: { onClose: () => void; show
         ))}
         {found.entries.length ? <Heading>{`${count(found.entries.length, 'entry', 'entries')}${found.paid ? `, ${money(found.paid)} paid` : ''}`}</Heading> : null}
         {found.entries.map(({ project, entry }) => (
-          <EntryRow key={`${project.slug}/${entry.id}`} entry={entry} all={project.expenses} where={project.name} onPress={() => show({ kind: 'entry', slug: project.slug, id: entry.id })} />
+          <EntryRow key={`${project.slug}/${entry.id}`} entry={entry} all={project.expenses} where={nameOf(project)} onPress={() => show({ kind: 'entry', slug: project.slug, id: entry.id })} />
         ))}
         {text.trim() && nothing ? waiting ? <ActivityIndicator style={s.wait} /> : <Empty>{`Nothing has “${text.trim()}” on it.`}</Empty> : null}
       </ScrollView>
@@ -339,7 +431,12 @@ const s = StyleSheet.create({
   title: { flexShrink: 1, fontFamily: font.bold, fontSize: 34, lineHeight: 42, letterSpacing: -0.7 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   offline: { fontFamily: font.bold, fontSize: 15, marginTop: 8 },
-  sums: { marginTop: 6, marginRight: 90 },
+  totals: { marginTop: 6 },
+  second: { flexDirection: 'row', gap: 26 },
+  owed: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  adding: { alignSelf: 'flex-start', marginTop: 14 },
+  newPart: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: SIDE, borderBottomWidth: 1 },
+  newPartText: { fontFamily: font.bold, fontSize: 18 },
   sumLine: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 14, marginTop: 6 },
   sumLeft: { flexShrink: 1 },
   who: { marginTop: 14, marginHorizontal: -SIDE, flexGrow: 0 },

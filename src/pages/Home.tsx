@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { useApi } from '../lib/api';
 import { useInbox } from '../lib/inbox';
 import { useProjects } from '../lib/projects';
+import { useTotals } from '../lib/projectTotals';
+import { grouped } from '../lib/subcontracts';
 import { useTranslation } from '../i18n';
 import { Banner } from '../components/Banner';
 import { InboxDropZone } from '../components/InboxDropZone';
@@ -15,6 +17,7 @@ export function Home() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { projects, loading, error } = useProjects();
+  const totalsOf = useTotals(projects);
   const api = useApi();
   const inbox = useInbox();
   const [subject, setSubject] = useState<string | null>(null);
@@ -77,9 +80,14 @@ export function Home() {
         )}
         {!loading && !error && projects && projects.length > 0 && (
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {projects.map((p) => (
-              <li key={p.slug}>
-                <ProjectCard project={p} />
+            {grouped(projects).map(({ project, parts }) => (
+              <li key={project.slug}>
+                <ProjectCard
+                  title={project.name}
+                  to={`/projects/${project.slug}`}
+                  totals={totalsOf([project, ...parts].map((p) => p.slug))}
+                  group={parts.length > 0}
+                />
               </li>
             ))}
           </ul>

@@ -1,16 +1,19 @@
 import { useAuth0 } from '@auth0/auth0-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { requiresReload, saveErrorKind } from '../lib/saveErrors';
 import { useProjectData } from '../lib/projectData';
 import { ApiError } from '../lib/api';
 import { moveRefusal } from '../lib/move';
-import { useCreateProject, useDeleteProject, useMoveEntry, useRenameProject } from '../lib/projectAdmin';
+import { useCreateProject, useDeleteProject, useMoveEntry, useRenameProject, useSetPartOf } from '../lib/projectAdmin';
+import { useProjects } from '../lib/projects';
+import { knowsParts, parentOf, partsOf, shortName } from '../lib/subcontracts';
 import { totalOutstanding } from '../lib/bills';
 import { byPayee } from '../lib/payees';
 import { useTranslation } from '../i18n';
 import { AddExpenseForm } from '../components/AddExpenseForm';
 import { Banner } from '../components/Banner';
+import { CreateProjectModal } from '../components/CreateProjectModal';
 import { ExpenseDetailModal } from '../components/ExpenseDetailModal';
 import { ExpenseList } from '../components/ExpenseList';
 import {
@@ -21,6 +24,7 @@ import {
 } from '../components/FilterChips';
 import { PayeeSummary } from '../components/PayeeSummary';
 import { OutstandingPill } from '../components/OutstandingPill';
+import { Subcontracts } from '../components/Subcontracts';
 import { SettingsModal } from '../components/SettingsModal';
 import { SummaryTiles } from '../components/SummaryTiles';
 import type { Expense, ProjectData } from '../lib/types';
@@ -58,6 +62,17 @@ export function ProjectView() {
   const deleteProject = useDeleteProject();
   const createProject = useCreateProject();
   const moveEntry = useMoveEntry();
+  const setPartOf = useSetPartOf();
+  const { projects, loading: listing, placed } = useProjects();
+  const [query] = useSearchParams();
+  const [newPart, setNewPart] = useState(false);
+  const known = projects ?? [];
+  const project = known.find((p) => p.slug === slug);
+  const parts = slug ? partsOf(known, slug) : [];
+  const parent = slug ? parentOf(known, slug) : undefined;
+  // A project with subcontracts shows those. Its own entries have an address too.
+  const split = project && parts.length > 0 && !query.has('own') ? project : null;
+  const up = parent ?? (parts.length > 0 && !split ? project : undefined);
   const location = useLocation();
   const [editing, setEditing] = useState<Expense | null>(null);
   const [filters, setFilters] = useState<ExpenseFilters>(initialFilters);
@@ -107,14 +122,16 @@ export function ProjectView() {
   const setPayerFilter = (next: string) =>
     setFilters((f) => ({ ...f, payer: next }));
 
+  const shown = !loading && !listing && !split && data;
+
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
       <div className="flex items-start justify-between gap-3">
         <Link
-          to="/"
+          to={up ? `/projects/${up.slug}` : '/'}
           className="inline-flex items-center text-sm text-slate-500 hover:text-slate-800"
         >
-          {t('project.backToList')}
+          {up ? `← ${up.name}` : t('project.backToList')}
         </Link>
         {data && (
           <button
@@ -131,18 +148,33 @@ export function ProjectView() {
       <header className="mt-3 flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
-            {data?.name ?? slug}
+            {(parent && data ? shortName(data.name, parent.name) : data?.name) ?? slug}
           </h1>
-          {data && outstanding > 0 && <OutstandingPill amount={outstanding} />}
+          {data && !split && outstanding > 0 && <OutstandingPill amount={outstanding} />}
         </div>
-        {data && (
+        {data && !split && (
           <p className="text-xs uppercase tracking-wide text-slate-500">
             {data.slug} · {entriesLabel}
           </p>
         )}
       </header>
 
-      {!loading && data && (data.expenses.length > 0 || data.plannedLabor) && (
+      {split && (
+        <>
+          <Subcontracts project={split} parts={parts} itself={data} onNew={() => setNewPart(true)} />
+          <CreateProjectModal
+            open={newPart}
+            partOf={split.slug}
+            onClose={() => setNewPart(false)}
+            onCreated={(created) => {
+              setNewPart(false);
+              navigate(`/projects/${created.slug}`);
+            }}
+          />
+        </>
+      )}
+
+      {shown && (data.expenses.length > 0 || data.plannedLabor) && (
         <section className="mt-6">
           <SummaryTiles
             expenses={data.expenses}
@@ -154,7 +186,7 @@ export function ProjectView() {
         </section>
       )}
 
-      {!loading && data && (
+      {shown && (
         <section className="mt-6">
           <AddExpenseForm data={data} saving={saving} onAdd={saveWithFeedback} />
         </section>
@@ -185,7 +217,7 @@ export function ProjectView() {
       )}
 
       <section className="mt-6 flex flex-col gap-4">
-        {!loading && data && data.expenses.length > 0 && (
+        {shown && data.expenses.length > 0 && (
           <FilterBar
             value={filters}
             onChange={setFilters}
@@ -195,24 +227,24 @@ export function ProjectView() {
           />
         )}
 
-        {!loading && data && filters.payee && (
+        {shown && filters.payee && (
           <PayeeSummary
             name={filters.payee === '__unknown' ? t('summary.unknownPayer') : filters.payee}
             expenses={visibleExpenses}
           />
         )}
 
-        {loading && <Banner>{t('project.loading')}</Banner>}
+        {(loading || listing) && <Banner>{t('project.loading')}</Banner>}
         {!loading && error && (
           <Banner variant="error">
             <p className="font-medium">{t('project.errorLoading')}</p>
             <p className="mt-1 break-words text-rose-700/90">{error}</p>
           </Banner>
         )}
-        {!loading && data && data.expenses.length === 0 && (
+        {shown && data.expenses.length === 0 && (
           <Banner>{t('project.noEntries')}</Banner>
         )}
-        {!loading && data && data.expenses.length > 0 && (
+        {shown && data.expenses.length > 0 && (
           <ExpenseList expenses={visibleExpenses} onRowClick={setEditing} />
         )}
       </section>
@@ -269,6 +301,11 @@ export function ProjectView() {
             evict();
             setSettingsOpen(false);
             navigate('/');
+          }}
+          projects={project?.role === 'owner' && knowsParts(known) ? known : undefined}
+          onPartOf={async (which, to) => {
+            await setPartOf(which, to);
+            placed(which, to);
           }}
           onClose={() => setSettingsOpen(false)}
         />

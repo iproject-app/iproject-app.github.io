@@ -340,12 +340,13 @@ for (const status of [400, 409, 428, 401, 403, 500, 0]) {
       await page.getByRole('link', { name: /Back Wall/ }).click();
       await expect(page.getByRole('table').getByText('→ My unsaved expense')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Reload latest' })).toBeVisible();
-      expect(gets).toBe(1);
+      // Once for the project, and once for its amounts on the list.
+      await expect.poll(() => gets).toBe(2);
       page.once('dialog', (dialog) => dialog.accept());
       await page.getByRole('button', { name: 'Reload latest' }).click();
       await expect(page.getByRole('table').getByText('→ My unsaved expense')).toHaveCount(0);
       await expect(page.getByRole('alert')).toHaveCount(0);
-      expect(gets).toBe(2);
+      expect(gets).toBe(3);
       fail = false;
       await page.getByRole('button', { name: /expand add expense form/i }).click();
       await expect(page.getByLabel(/^Date/)).toBeFocused();
@@ -492,5 +493,6 @@ test('B2: returning from Home refreshes a clean project', async ({ page }) => {
   description = 'Changed while away';
   await page.getByRole('link', { name: /Back Wall/ }).click();
   await expect(page.getByRole('table').getByText('Changed while away')).toBeVisible();
-  expect(gets).toBe(2);
+  // Twice for the project, and once for its amounts on the list.
+  await expect.poll(() => gets).toBe(3);
 });
