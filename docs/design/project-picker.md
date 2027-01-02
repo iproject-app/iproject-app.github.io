@@ -29,6 +29,7 @@ list. The same field is in every place that asks for a project:
 |---|---|
 | `phone/src/projects.tsx` | `ProjectField` and `ProjectListCard` in place of `ProjectChips` and `PickProject` |
 | `phone/src/Form.tsx`, `phone/src/sheets.tsx`, `phone/src/adding.tsx` | use the field |
+| `phone/src/bits.tsx` | the arrow and the check mark |
 
 ## Interface
 
@@ -53,6 +54,7 @@ flowchart LR
 - The projects are in the order of their names. The picked one has a check mark.
 - Search shows when there are more than 8 projects. It ignores accents and capitals.
 - A search without a match offers "New project" with the typed name filled in.
+- A project that is made in the list is picked at once.
 - Projects that the person may only look at are not in the list.
 - Closing the list changes nothing.
 - The list stays above the keyboard, and its lines are at least 48 points high.
