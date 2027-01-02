@@ -5,6 +5,8 @@ export interface Project {
   total: number;
   /** What the caller may do in it. */
   role?: 'owner' | 'member' | 'reviewer';
+  /** The project that this one is a subcontract of. An older server leaves it out. */
+  partOf?: string | null;
 }
 
 export interface ProjectListResponse {

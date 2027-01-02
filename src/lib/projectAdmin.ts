@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { ApiError, useApi } from './api';
 import { movePath, type Moved } from './move';
+import { partOfPath } from './subcontracts';
 
 export interface CreatedProject {
   revision?: number;
@@ -8,14 +9,14 @@ export interface CreatedProject {
   name: string;
 }
 
-/** POST /api/projects { name } → { slug, name } */
+/** POST /api/projects { name, partOf? } → { slug, name } */
 export function useCreateProject() {
   const api = useApi();
   return useCallback(
-    async (name: string): Promise<CreatedProject> =>
+    async (name: string, partOf?: string): Promise<CreatedProject> =>
       api<CreatedProject>('/api/projects', {
         method: 'POST',
-        body: { name },
+        body: { name, partOf },
       }),
     [api],
   );
@@ -51,6 +52,24 @@ export function useMoveEntry() {
         // an entry once, so asking again is safe.
         if (error instanceof ApiError || !(error instanceof TypeError)) throw error;
         return send();
+      }
+    },
+    [api],
+  );
+}
+
+/** Makes a project a subcontract of another one, or of none. */
+export function useSetPartOf() {
+  const api = useApi();
+  return useCallback(
+    async (slug: string, to: string | null): Promise<void> => {
+      const send = () => api(partOfPath(slug), { method: 'POST', body: { to } });
+      try {
+        await send();
+      } catch (error) {
+        // The answer was lost. The same request again changes nothing.
+        if (error instanceof ApiError || !(error instanceof TypeError)) throw error;
+        await send();
       }
     },
     [api],

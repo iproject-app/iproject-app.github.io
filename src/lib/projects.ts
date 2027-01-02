@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useApi } from './api';
 import type { Project, ProjectListResponse } from './types';
 
@@ -8,7 +8,7 @@ interface State {
   error: string | null;
 }
 
-export function useProjects(): State {
+export function useProjects(): State & { placed: (slug: string, partOf: string | null) => void } {
   const api = useApi();
   const [state, setState] = useState<State>({
     projects: null,
@@ -34,5 +34,10 @@ export function useProjects(): State {
     };
   }, [api]);
 
-  return state;
+  /** Keeps what the server was told about a subcontract. */
+  const placed = useCallback((slug: string, partOf: string | null) => {
+    setState((s) => ({ ...s, projects: s.projects?.map((p) => (p.slug === slug ? { ...p, partOf } : p)) ?? null }));
+  }, []);
+
+  return { ...state, placed };
 }

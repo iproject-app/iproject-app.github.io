@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { fullName, grouped } from '../lib/subcontracts';
 import type { Project } from '../lib/types';
 import { useTranslation } from '../i18n';
 
@@ -26,9 +27,9 @@ export function ProjectSelect({ projects, value, onChange, label, className = ''
       className={`h-11 w-full rounded-lg border px-3 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 ${tone} ${className}`}
     >
       {!value && <option value="">{t('inbox.pickProject')}</option>}
-      {projects.map((project) => (
+      {grouped(projects).flatMap(({ project, parts }) => [project, ...parts]).map((project) => (
         <option key={project.slug} value={project.slug}>
-          {project.name}
+          {fullName(project, projects)}
         </option>
       ))}
       {children}

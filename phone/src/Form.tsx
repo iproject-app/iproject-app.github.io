@@ -4,7 +4,7 @@ import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { categorySuggestions } from '../../src/lib/categories';
 import { Act, Chips, Field, Label, Say } from './bits';
 import { font, SIDE, useLook } from './look';
-import { PickProject } from './projects';
+import { ProjectField } from './projects';
 import { Page } from './Sheet';
 import { longDay, readAmount, sign, toDate, toISO, typedAmount } from './words';
 
@@ -87,7 +87,7 @@ export function Form({ title, back, start, canMove, leaving, canBill = true, cus
           {canMove ? (
             <View style={s.part}>
               <Label>Project</Label>
-              <PickProject now={form.slug} onPick={(slug) => set({ slug })} />
+              <ProjectField now={form.slug} onPick={(slug) => set({ slug })} />
             </View>
           ) : null}
           {canBill ? (

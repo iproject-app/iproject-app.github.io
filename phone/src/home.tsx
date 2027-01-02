@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
 import { movePath, moveRefusal, type Moved } from '../../src/lib/move';
+import { partOfPath } from '../../src/lib/subcontracts';
 import type { Project, ProjectData } from '../../src/lib/types';
 import type { Change } from './entries';
 import { readForSending, within, type Picked } from './files';
@@ -44,7 +45,9 @@ interface Home {
   /** `onMoved` runs when the entry is in `to`, with whether `to` is loaded. */
   moveEntry: (slug: string, id: string, to: string, onMoved: (loaded: boolean) => void) => Promise<void>;
   /** Answers the slug of the new project. */
-  createProject: (name: string) => Promise<string>;
+  /** `partOf` makes it a subcontract. */
+  createProject: (name: string, partOf?: string) => Promise<string>;
+  setPartOf: (slug: string, to: string | null) => Promise<void>;
   renameProject: (slug: string, name: string) => Promise<void>;
   deleteProject: (slug: string) => Promise<void>;
   send: (files: Picked[], project?: string) => void;
@@ -310,11 +313,11 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   );
 
   const createProject = useCallback(
-    async (name: string) => {
+    async (name: string, partOf?: string) => {
       const before = new Set((await listProjects()).map((p) => p.slug));
       let slug: string;
       try {
-        ({ slug } = await ask<{ slug: string }>('/api/projects', { name }));
+        ({ slug } = await ask<{ slug: string }>('/api/projects', { name, partOf }));
       } catch (error) {
         if (error instanceof ServerError || error instanceof SignedOut) throw error;
         // The answer can be lost after the project was made. A second one with
@@ -327,6 +330,19 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
       return slug;
     },
     [ask, listProjects, load],
+  );
+
+  const setPartOf = useCallback(
+    async (slug: string, to: string | null) => {
+      const send = () => ask(partOfPath(slug), { to });
+      await send().catch((error: unknown) => {
+        if (error instanceof ServerError || error instanceof SignedOut) throw error;
+        // The answer was lost. The same request again changes nothing.
+        return send();
+      });
+      setProjects((list) => list?.map((p) => (p.slug === slug ? { ...p, partOf: to } : p)) ?? null);
+    },
+    [ask],
   );
 
   const renameProject = useCallback(
@@ -481,8 +497,8 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   }, [ask, change, listInbox, reload, told]);
 
   const home = useMemo<Home>(
-    () => ({ token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell }),
-    [token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo],
+    () => ({ token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell }),
+    [token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo],
   );
   return <HomeContext.Provider value={home}>{children}</HomeContext.Provider>;
 }
