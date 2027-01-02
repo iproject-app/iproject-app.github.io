@@ -4,11 +4,12 @@ import * as Sharing from 'expo-sharing';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
 import { findBillById, isBill, remainingOnBill } from '../../src/lib/bills';
+import { dividedPayment, moveEffect, moveRefusal } from '../../src/lib/move';
 import { weeklyPayments } from '../../src/lib/payees';
 import { byCategory, totalSpent } from '../../src/lib/summaries';
 import type { Expense, ProjectData } from '../../src/lib/types';
 import { Act, Chips, Field, Label, Lines, Meter, Part, Say, Sub } from './bits';
-import { add, Changed, contractOf, edit, newestFirst, remove, repeatOf, usualPayer } from './entries';
+import { add, Changed, contractOf, edit, newestFirst, remove, repeatOf, same, usualPayer } from './entries';
 import { isPdf } from './files';
 import { Form, PickDay, type Filled } from './Form';
 import { useHome, isReady } from './home';
@@ -16,7 +17,7 @@ import { needs } from './lists';
 import { SIDE } from './look';
 import { DeleteCard, PickProject, RenameCard } from './projects';
 import { Peek, Whole } from './Receipt';
-import { headers, inboxFilePath, receiptPath, SERVER } from './server';
+import { headers, inboxFilePath, receiptPath, SERVER, ServerError } from './server';
 import { Page, Sheet } from './Sheet';
 import type { Shown } from './shown';
 import { amountOf, count, longDay, money, readAmount, shortDay, toISO, typedAmount, weekDay } from './words';
@@ -26,11 +27,40 @@ interface Common {
   onClose: () => void;
   onAdd: () => void;
   show: (what: Shown) => void;
+  /** Closes every other sheet too. */
+  showOnly: (what: Shown) => void;
   back?: { to: string; onPress: () => void };
 }
 
+/** An entry that stayed where it was. Its message is for the person. */
+class NotMoved extends Error {}
+
+function whyNotMoved(error: unknown, project: ProjectData): string {
+  const body = error instanceof ServerError ? error.body : undefined;
+  const why = moveRefusal(error instanceof ServerError ? error.status : undefined, body);
+  if (why === 'divided') {
+    const payment = dividedPayment(body, project);
+    return payment
+      ? `The payment of ${amountOf(payment)} on ${longDay(payment.date)} also pays something else. Change that payment first.`
+      : 'One of its payments also pays something else. Change that payment first.';
+  }
+  if (why === 'receipt') return 'Its receipt could not be moved.';
+  if (why === 'forbidden') return 'You can only look at one of the two projects.';
+  if (why === 'gone') return 'The entry or the project is not there any more.';
+  if (why === 'stale') return 'Somebody else is changing this project. Try again.';
+  return 'Check your connection and try again.';
+}
+
+function leavingText(entry: Expense, project: ProjectData): string {
+  const effect = moveEffect(entry, project);
+  if (effect?.kind === 'bill') return `This payment stops counting toward the bill from ${effect.bill.payee || 'no name'} in ${project.name}.`;
+  if (effect?.kind === 'contract') return `This payment stops counting toward the contract in ${project.name}.`;
+  if (effect?.kind === 'payments') return effect.count === 1 ? 'Its payment goes with it.' : `Its ${effect.count} payments go with it.`;
+  return '';
+}
+
 export const explain = (error: unknown) =>
-  error instanceof Changed ? 'Somebody else changed this entry. Close it and open it again.' : 'Not saved. Check your connection and try again.';
+  error instanceof NotMoved ? error.message : error instanceof Changed ? 'Somebody else changed this entry. Close it and open it again.' : 'Not saved. Check your connection and try again.';
 
 /** What the form says about an entry. */
 const entryFields = ({ payee, payer, amount, date, description, category, isBill: bill }: Filled) =>
@@ -84,8 +114,8 @@ function PaidToPage({ name, entries, back }: { name: string; entries: Expense[];
   );
 }
 
-function EntrySheet({ project, entry, onClose, back, show }: { project: ProjectData; entry: Expense } & Common) {
-  const { open, save, tell, token } = useHome();
+function EntrySheet({ project, entry, onClose, back, show, showOnly }: { project: ProjectData; entry: Expense } & Common) {
+  const { open, projects, save, moveEntry, tell, token } = useHome();
   const [page, setPage] = useState<'receipt' | 'others' | 'edit' | 'pay' | null>(null);
   const [sharing, setSharing] = useState(false);
   const all = project.expenses;
@@ -120,8 +150,21 @@ function EntrySheet({ project, entry, onClose, back, show }: { project: ProjectD
   const change = async (filled: Filled) => {
     const after: Expense = { ...entry, ...entryFields(filled) };
     if (filled.isBill) delete after.linkedTo;
-    await save(project.slug, edit(entry, after));
-    setPage(null);
+    const { slug: to } = filled;
+    const moves = to !== project.slug;
+    const saves = !moves || !same(entry, after);
+    if (saves) await save(project.slug, edit(entry, after));
+    if (!moves) return setPage(null);
+    try {
+      await moveEntry(project.slug, entry.id, to, (loaded) => {
+        tell({ text: `Moved to ${projects?.find((p) => p.slug === to)?.name ?? 'the other project'}` });
+        setPage(null);
+        if (loaded) showOnly({ kind: 'entry', slug: to, id: entry.id });
+        else onClose();
+      });
+    } catch (error) {
+      throw new NotMoved(`${saves ? 'Saved, but not moved.' : 'Not moved.'} ${whyNotMoved(error, project)}`);
+    }
   };
   const pay = async (filled: Filled) => {
     await save(project.slug, add({ ...entryFields(filled), id: payId, currency: 'BRL', linkedTo: entry.id }));
@@ -161,6 +204,8 @@ function EntrySheet({ project, entry, onClose, back, show }: { project: ProjectD
           <Form
             title="Check the entry"
             back={to}
+            canMove={projects?.find((p) => p.slug === project.slug)?.role !== 'reviewer'}
+            leaving={({ category, isBill: still }) => leavingText({ ...entry, category, kind: still ? 'bill' : 'expense' }, project)}
             start={{ ...entry, isBill: bill, slug: project.slug }}
             custom={project.customCategories}
             onSave={change}

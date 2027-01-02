@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { useApi } from './api';
+import { ApiError, useApi } from './api';
+import { movePath, type Moved } from './move';
 
 export interface CreatedProject {
   revision?: number;
@@ -33,6 +34,25 @@ export function useRenameProject() {
           ...(revision === undefined ? {} : { headers: { 'If-Match': `"${revision}"` } }),
         },
       ),
+    [api],
+  );
+}
+
+/** Moves an entry, its receipt and, with a bill, its payments. */
+export function useMoveEntry() {
+  const api = useApi();
+  return useCallback(
+    async (slug: string, id: string, to: string, revision?: number): Promise<Moved> => {
+      const send = () => api<Moved>(movePath(slug, id), { method: 'POST', body: { to, revision } });
+      try {
+        return await send();
+      } catch (error) {
+        // fetch throws a TypeError when the answer is lost. The server moves
+        // an entry once, so asking again is safe.
+        if (error instanceof ApiError || !(error instanceof TypeError)) throw error;
+        return send();
+      }
+    },
     [api],
   );
 }

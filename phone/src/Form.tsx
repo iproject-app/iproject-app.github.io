@@ -29,8 +29,9 @@ interface Props {
   title: string;
   back: { to: string; onPress: () => void };
   start: Start;
-  /** An entry stays in its project, because its receipt is kept there. */
   canMove?: boolean;
+  /** What to say when a saved entry gets another project than it has. */
+  leaving?: (filled: Pick<Filled, 'category' | 'isBill'>) => string;
   /** A bill that is being paid is not a bill again. */
   canBill?: boolean;
   custom?: string[];
@@ -41,7 +42,7 @@ interface Props {
 }
 
 /** The same form types an entry in, changes one, and corrects a receipt. */
-export function Form({ title, back, start, canMove, canBill = true, custom, onSave, extra, explain }: Props) {
+export function Form({ title, back, start, canMove, leaving, canBill = true, custom, onSave, extra, explain }: Props) {
   const [form, setForm] = useState({ ...start, amount: typedAmount(start.amount) });
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -60,6 +61,8 @@ export function Form({ title, back, start, canMove, canBill = true, custom, onSa
       setBusy(false);
     }
   };
+  const moves = Boolean(leaving && form.slug !== start.slug);
+  const says = moves && leaving ? leaving(form) : '';
   const save = () => {
     const amount = readAmount(form.amount);
     if (!form.payee.trim()) return setProblem('Who was paid?');
@@ -71,9 +74,8 @@ export function Form({ title, back, start, canMove, canBill = true, custom, onSa
   };
   const categories = categorySuggestions([...(custom ?? []), ...(form.category ? [form.category] : [])]);
   return (
-    <Page title={title} back={back} bar={<Act main busy={busy} label="Save" onPress={save} />}>
+    <Page title={title} back={back} bar={<Act main busy={busy} label={moves ? 'Save and move' : 'Save'} onPress={save} />} note={problem ? <Say ask>{problem}</Say> : says ? <Say>{says}</Say> : null}>
         <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={s.in}>
-          {problem ? <View accessibilityLiveRegion="polite"><Say ask>{problem}</Say></View> : null}
           <Field label="Paid to" value={form.payee} onChangeText={(payee) => set({ payee })} placeholder="Person or shop" autoCorrect={false} autoCapitalize="words" />
           <Field label={`Amount, ${sign(form.currency)}`} value={form.amount} onChangeText={(amount) => set({ amount })} placeholder="0,00" keyboardType="decimal-pad" />
           <PickDay label="Date" value={form.date} onPick={(date) => set({ date })} />

@@ -297,3 +297,111 @@ describe('review regressions', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
+
+describe('moving an entry', () => {
+  /** Two projects on a server that moves entries. */
+  function twoProjects(refuse?: () => { status: number; body: object } | null) {
+    const stored: Record<string, ProjectData & { revision: number }> = {
+      'back-wall': { ...data, plannedLabor: 900, revision: 7 },
+      electrical: { ...data, slug: 'electrical', name: 'Electrical', expenses: [], revision: 3 },
+    };
+    const moves: unknown[] = [];
+    const saves: unknown[] = [];
+    server.use(
+      http.get('*/api/projects', () => HttpResponse.json({
+        projects: Object.values(stored).map((p) => ({ slug: p.slug, name: p.name, expenseCount: 0, total: 0, role: 'owner' })),
+      })),
+      http.post('*/api/projects', async ({ request }) => {
+        const { name } = await request.json() as { name: string };
+        const slug = name.toLowerCase();
+        stored[slug] = { ...data, slug, name, expenses: [], revision: 1 };
+        return HttpResponse.json({ slug, name });
+      }),
+      http.get('*/api/data', ({ request }) => HttpResponse.json(stored[new URL(request.url).searchParams.get('project') ?? ''])),
+      http.post('*/api/data', async ({ request }) => {
+        const body = await request.json() as ProjectData & { revision: number };
+        saves.push(body);
+        stored['back-wall'] = { ...body, revision: body.revision + 1 };
+        return HttpResponse.json({ ok: true, revision: body.revision + 1 });
+      }),
+      http.post('*/api/projects/back-wall/entries/one/move', async ({ request }) => {
+        const body = await request.json() as { to: string; revision: number };
+        moves.push(body);
+        const refused = refuse?.();
+        if (refused) return HttpResponse.json(refused.body, { status: refused.status });
+        const from = stored['back-wall'];
+        stored[body.to] = { ...stored[body.to], expenses: from.expenses };
+        stored['back-wall'] = { ...from, expenses: [], revision: from.revision + 1 };
+        return HttpResponse.json({ ok: true, to: body.to, moved: ['one'], revision: from.revision + 1, toRevision: 4 });
+      }),
+    );
+    return { stored, moves, saves };
+  }
+
+  async function edit(user: ReturnType<typeof userEvent.setup>) {
+    const [row] = await screen.findAllByText('→ Pedro');
+    await user.click(row);
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await screen.findByRole('option', { name: 'Electrical' });
+    return within(screen.getByRole('dialog'));
+  }
+
+  it('says what it does, moves the entry, and opens it in its new project', async () => {
+    const { moves, saves } = twoProjects();
+    const user = userEvent.setup();
+    renderProject();
+    const dialog = await edit(user);
+    await user.selectOptions(dialog.getByLabelText('Project'), 'Electrical');
+    expect(dialog.getByText('This payment stops counting toward the contract in Back Wall.')).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Save and move' }));
+    expect(await screen.findByRole('heading', { name: 'Electrical' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Details' })).toBeVisible();
+    expect(moves).toEqual([{ to: 'electrical', revision: 7 }]);
+    expect(saves).toEqual([]);
+  });
+
+  it('saves other changes first, and makes a new project once when a move is tried again', async () => {
+    let fail = true;
+    const { stored, moves, saves } = twoProjects(() => (fail ? { status: 500, body: {} } : null));
+    const user = userEvent.setup();
+    renderProject();
+    const dialog = await edit(user);
+    await user.clear(dialog.getByLabelText(/^Amount/));
+    await user.type(dialog.getByLabelText(/^Amount/), '600');
+    await user.selectOptions(dialog.getByLabelText('Project'), 'New project');
+    await user.click(dialog.getByRole('button', { name: 'Save and move' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent('Give the new project a name.');
+    await user.type(dialog.getByLabelText('Name of the new project'), 'Well');
+    await user.click(dialog.getByRole('button', { name: 'Save and move' }));
+    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Saved, but not moved. Check your connection and try again.'));
+    expect(saves).toHaveLength(1);
+    fail = false;
+    await user.click(dialog.getByRole('button', { name: 'Save and move' }));
+    expect(await screen.findByRole('heading', { name: 'Well' })).toBeVisible();
+    expect(Object.keys(stored)).toEqual(['back-wall', 'electrical', 'well']);
+    expect(stored.well.expenses[0].amount).toBe(600);
+    expect(moves).toHaveLength(2);
+  });
+
+  it('says which payment keeps a bill where it is', async () => {
+    twoProjects(() => ({ status: 409, body: { error: 'divided', payment: 'one' } }));
+    const user = userEvent.setup();
+    renderProject();
+    const dialog = await edit(user);
+    await user.selectOptions(dialog.getByLabelText('Project'), 'Electrical');
+    await user.click(dialog.getByRole('button', { name: 'Save and move' }));
+    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent(/^Not moved\. The payment of R\$\s?500,00 on .* also pays something else/));
+    expect(screen.queryByRole('button', { name: 'Reload latest' })).not.toBeInTheDocument();
+  });
+
+  it('asks for a reload when the project changed on the server', async () => {
+    twoProjects(() => ({ status: 409, body: { error: 'revision conflict', revision: 9 } }));
+    const user = userEvent.setup();
+    renderProject();
+    const dialog = await edit(user);
+    await user.selectOptions(dialog.getByLabelText('Project'), 'Electrical');
+    await user.click(dialog.getByRole('button', { name: 'Save and move' }));
+    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent(/changed on the server/));
+    expect(screen.getByText('Reload latest')).toBeInTheDocument();
+  });
+});

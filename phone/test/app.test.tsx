@@ -28,6 +28,8 @@ let inbox: InboxItem[];
 let calls: { path: string; body: unknown }[];
 /** Runs before an answer, to play somebody else. */
 let meanwhile: ((path: string, body: unknown) => number | void) | null;
+/** What a refusal says. */
+let refusal: object;
 
 const entry = { id: 'm7', date: '2026-12-11', category: 'Labor', payer: 'Ana Duarte', payee: 'Marcos Pereira', description: 'Weekly payment', amount: 4000, currency: 'BRL', kind: 'expense' as const };
 const waiting = (id: string, more: Partial<InboxItem> = {}): InboxItem => ({
@@ -53,6 +55,16 @@ function answer(path: string, body: never): object {
   if (action_ === 'delete') {
     delete projects[one];
     return { slug: one };
+  }
+  if (action_ === 'entries') {
+    const [, id] = /entries\/(\w+)\/move$/.exec(path) ?? [];
+    const { to } = body as { to: string };
+    const goes = projects[one].expenses.filter((e) => e.id === id || e.linkedTo === id);
+    if (goes.length) {
+      projects[one] = { ...projects[one], expenses: projects[one].expenses.filter((e) => !goes.includes(e)), revision: projects[one].revision + 1 };
+      projects[to] = { ...projects[to], expenses: [...projects[to].expenses, ...goes], revision: projects[to].revision + 1 };
+    }
+    return { ok: true, to, moved: goes.map((e) => e.id), revision: projects[one].revision, toRevision: projects[to].revision };
   }
   const slug = /project=([\w-]+)/.exec(path)?.[1];
   if (slug && body) {
@@ -84,6 +96,7 @@ beforeEach(() => {
   calls = [];
   mockKept.clear();
   meanwhile = null;
+  refusal = {};
   mockShared.now = [];
   mockShared.clear.mockReset().mockImplementation(() => (mockShared.now = []));
   global.fetch = jest.fn(async (url: string, init: { body?: string; headers: Record<string, string> }) => {
@@ -92,7 +105,7 @@ beforeEach(() => {
     expect(init.headers.Authorization).toBe('Bearer token');
     calls.push({ path, body });
     const status = meanwhile?.(path, body) ?? 200;
-    return { ok: status === 200, status, json: async () => (status === 200 ? answer(path, body as never) : {}) };
+    return { ok: status === 200, status, json: async () => (status === 200 ? answer(path, body as never) : refusal) };
   }) as never;
 });
 
@@ -379,4 +392,120 @@ test('the color that is picked is kept for the next time', async () => {
   await render(<App />);
   await press('You, color and sign out');
   expect(await screen.findByRole('radio', { name: 'Blue', checked: true })).toBeTruthy();
+});
+
+async function editEntry() {
+  make('Electrical');
+  await openEntry();
+  await press('Edit');
+  await screen.findByText('Project');
+}
+const ids = (slug: string) => projects[slug].expenses.map((e) => e.id);
+
+test('an entry moves to another project and opens there', async () => {
+  await editEntry();
+  expect(screen.queryByText(/stops counting/)).toBeNull();
+  await press('Electrical');
+  expect(await screen.findByText('This payment stops counting toward the contract in Flooring.')).toBeTruthy();
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+  // VoiceOver reads only the open card, and that names the project itself.
+  expect(await screen.findByText('Moved to Electrical', { includeHiddenElements: true })).toBeTruthy();
+  expect([ids('flooring'), ids('electrical')]).toEqual([[], ['m7']]);
+  expect(posts('/move').map((c) => c.body)).toEqual([{ to: 'electrical', revision: 1 }]);
+  expect(posts('/api/data')).toHaveLength(0);
+});
+
+test('other changes are saved before an entry moves, also to a new project', async () => {
+  await editEntry();
+  await fireEvent.changeText(screen.getByLabelText('Amount, R$'), '4.100');
+  await press('New project');
+  await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Well');
+  await press('Create the project');
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Well.')).toBeTruthy();
+  expect(projects.well.expenses).toEqual([{ ...entry, amount: 4100 }]);
+  expect(posts('/move').map((c) => c.body)).toEqual([{ to: 'well', revision: 2 }]);
+});
+
+test('a bill says that its payments go with it', async () => {
+  const bill = { ...entry, id: 'b1', payee: 'Pedra Clara', category: 'Materials', description: 'Stone', amount: 2860, kind: 'bill' as const };
+  projects.flooring = { ...projects.flooring, expenses: [bill, { ...bill, id: 'p1', kind: 'expense', linkedTo: 'b1', description: 'First half', amount: 1430 }] };
+  make('Electrical');
+  await render(<App />);
+  await press(/^Flooring/);
+  await press(/^Pedra Clara, R\$ 2.860, Stone,/);
+  await press('Edit');
+  await press('Electrical');
+  expect(await screen.findByText('Its payment goes with it.')).toBeTruthy();
+  await press('Save and move');
+  await waitFor(() => expect(ids('electrical')).toEqual(['b1', 'p1']));
+});
+
+test('a payment of a bill says which bill it stops paying', async () => {
+  const bill = { ...entry, id: 'b1', payee: 'Pedra Clara', amount: 9000, kind: 'bill' as const };
+  projects.flooring = { ...projects.flooring, expenses: [bill, { ...entry, linkedTo: 'b1' }] };
+  await editEntry();
+  await press('Electrical');
+  expect(await screen.findByText('This payment stops counting toward the bill from Pedra Clara in Flooring.')).toBeTruthy();
+});
+
+test.each([
+  [409, { error: 'divided', payment: 'm7' }, 'Not moved. The payment of R$ 4.000 on December 11, 2026 also pays something else. Change that payment first.'],
+  [409, { error: 'receipt missing' }, 'Not moved. Its receipt could not be moved.'],
+  [403, { error: 'forbidden' }, 'Not moved. You can only look at one of the two projects.'],
+  [500, {}, 'Not moved. Check your connection and try again.'],
+])('a move that is refused with %s %j says why, and the entry stays', async (status, body, says) => {
+  await editEntry();
+  refusal = body;
+  meanwhile = (path) => (path.endsWith('/move') ? status : undefined);
+  await press('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText(says)).toBeTruthy();
+  expect(ids('flooring')).toEqual(['m7']);
+  expect(posts('/move')).toHaveLength(1);
+});
+
+test('a change that was saved before the move failed is not called lost', async () => {
+  await editEntry();
+  meanwhile = (path) => (path.endsWith('/move') ? 500 : undefined);
+  await fireEvent.changeText(screen.getByLabelText('Amount, R$'), '4.100');
+  await press('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText('Saved, but not moved. Check your connection and try again.')).toBeTruthy();
+  expect(projects.flooring.expenses[0].amount).toBe(4100);
+  meanwhile = null;
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+});
+
+test('a move whose answer is lost is asked again and ends in one entry', async () => {
+  await editEntry();
+  const plain = global.fetch;
+  let lost = false;
+  global.fetch = jest.fn(async (url: string, init: never) => {
+    const response = await plain(url, init);
+    if (!url.endsWith('/move') || lost) return response;
+    lost = true;
+    await response.json();
+    throw new TypeError('Network request failed');
+  }) as never;
+  await press('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+  expect([ids('flooring'), ids('electrical')]).toEqual([[], ['m7']]);
+});
+
+test('a move starts again from what somebody else saved first', async () => {
+  await editEntry();
+  refusal = { error: 'revision conflict', revision: 2 };
+  meanwhile = (path, body) => {
+    if (!path.endsWith('/move') || (body as { revision: number }).revision === 2) return;
+    projects.flooring = { ...projects.flooring, revision: 2, expenses: [entry, { ...entry, id: 'theirs' }] };
+    return 409;
+  };
+  await press('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+  expect([ids('flooring'), ids('electrical')]).toEqual([['theirs'], ['m7']]);
 });

@@ -70,6 +70,26 @@ export interface Translations {
   'edit.deleting': string;
   'edit.close': string;
 
+  'move.project': string;
+  'move.new': string;
+  'move.newName': string;
+  'move.nameNeeded': string;
+  'move.save': string;
+  'move.stopsBill': string;
+  'move.stopsContract': string;
+  'move.takesOne': string;
+  'move.takesMany': string;
+  'move.projectFailed': string;
+  'move.saved': string;
+  'move.notMoved': string;
+  'move.divided': string;
+  'move.dividedUnknown': string;
+  'move.receipt': string;
+  'move.forbidden': string;
+  'move.gone': string;
+  'move.stale': string;
+  'move.failed': string;
+
   'detail.title': string;
   'detail.edit': string;
   'detail.payer': string;
