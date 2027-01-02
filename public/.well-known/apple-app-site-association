@@ -1,0 +1,7 @@
+{
+  "applinks": {
+    "details": [
+      { "appIDs": ["KRU5V3NCWA.app.iproject.phone"], "components": [{ "/": "/join/*" }] }
+    ]
+  }
+}

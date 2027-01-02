@@ -10,6 +10,7 @@ import { partsOf } from '../../src/lib/subcontracts';
 import { Act, Say } from './bits';
 import { isPdf, keepCopy, type Picked } from './files';
 import { HomeProvider, useHome } from './home';
+import { JoinCard, useJoin } from './join';
 import { Foot, InboxList, ProjectPage, Projects, Search } from './lists';
 import { font, LookContext, looks, SIDE, useLook, type LookName } from './look';
 import { PeopleCard } from './people';
@@ -32,6 +33,7 @@ export function App() {
     if (SIGNS_IN) void recall().then(setInside, () => setInside(false));
   }, []);
   const leave = useCallback(() => setInside(false), []);
+  const [join, joined] = useJoin();
   const change = (next: LookName) => {
     void SecureStore.setItemAsync(LOOK_KEY, next);
     setName(next);
@@ -42,17 +44,17 @@ export function App() {
         <StatusBar style={looks[name].dark ? 'light' : 'dark'} />
         {inside === null ? null : inside ? (
           <HomeProvider token={SIGNS_IN ? accessToken : noToken} onSignedOut={leave}>
-            <Inside now={name} onLook={change} onSignOut={() => void signOut().finally(leave)} />
+            <Inside join={join} onJoined={joined} now={name} onLook={change} onSignOut={() => void signOut().finally(leave)} />
           </HomeProvider>
         ) : (
-          <Door onIn={() => setInside(true)} />
+          <Door invited={join !== null} onIn={() => setInside(true)} />
         )}
       </LookContext.Provider>
     </SafeAreaProvider>
   );
 }
 
-function Door({ onIn }: { onIn: () => void }) {
+function Door({ invited, onIn }: { /** A link that shares projects waits for the sign-in. */ invited: boolean; onIn: () => void }) {
   const look = useLook();
   const inset = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
@@ -70,7 +72,7 @@ function Door({ onIn }: { onIn: () => void }) {
   return (
     <View style={[s.door, { backgroundColor: look.back, paddingTop: inset.top + 80, paddingBottom: inset.bottom + 20 }]}>
       <Text accessibilityRole="header" style={[s.name, { color: look.text }]}>iproject</Text>
-      <Say>Your contracts and receipts, project by project.</Say>
+      <Say>{invited ? 'Projects were shared with you. Sign in to open them.' : 'Your contracts and receipts, project by project.'}</Say>
       <View style={s.grow} />
       {problem ? <Say ask>The sign-in did not work. Try again.</Say> : null}
       <View style={s.line}><Act main busy={busy} label="Sign in" onPress={() => void enter()} /></View>
@@ -78,7 +80,7 @@ function Door({ onIn }: { onIn: () => void }) {
   );
 }
 
-function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: LookName) => void; onSignOut: () => void }) {
+function Inside({ join, onJoined, now, onLook, onSignOut }: { join: string | null; onJoined: () => void; now: LookName; onLook: (next: LookName) => void; onSignOut: () => void }) {
   const look = useLook();
   const inset = useSafeAreaInsets();
   const { inbox, asked, sending, open, projects, send, told, tell, undo } = useHome();
@@ -140,7 +142,8 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
   const shares = known.some((p) => (p.role ?? 'owner') === 'owner');
   // Somebody who only reviews has nothing to add a receipt to.
   const adds = !known.length || changeable(known).length > 0;
-  const covered = Boolean(top || over || shared.files.length);
+  const under = Boolean(top || over || shared.files.length);
+  const covered = under || join !== null;
 
   // A project that was deleted, here or somewhere else, closes.
   const gone = (which: string) => projects !== null && !open[which] && !projects.some((p) => p.slug === which);
@@ -196,7 +199,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
           />
         </View>
       ) : null}
-      <Covered.Provider value={Boolean(over || shared.files.length)}>
+      <Covered.Provider value={Boolean(over || shared.files.length || join)}>
       {top ? (
         <SheetFor
           key={sheets.length}
@@ -209,7 +212,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
         />
       ) : null}
       </Covered.Provider>
-      <Covered.Provider value={shared.files.length > 0}>
+      <Covered.Provider value={shared.files.length > 0 || join !== null}>
       {over === 'add' ? <AddCard onPick={(way) => void pick(way)} onClose={() => setOver(null)} /> : null}
       {over === 'you' ? <YouCard of={of} now={now} onLook={onLook} onPeople={shares ? () => setOver('people') : undefined} onSignOut={onSignOut} onClose={() => setOver(null)} /> : null}
       {over === 'people' ? <PeopleCard onClose={() => setOver(null)} /> : null}
@@ -247,11 +250,29 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
         />
       ) : null}
       </Covered.Provider>
+      <Covered.Provider value={join !== null}>
       {shared.files.length ? (
         <ShareCard
           files={shared.files}
           onClose={shared.clear}
           onDone={(to) => void takeOver(to)}
+        />
+      ) : null}
+      </Covered.Provider>
+      {join ? (
+        <JoinCard
+          key={join}
+          token={join}
+          account={of ? of.email || of.name : undefined}
+          onAnother={SIGNS_IN ? onSignOut : undefined}
+          onClose={(joined) => {
+            onJoined();
+            // What was open under it stays, with what was typed there.
+            if (!joined || under) return;
+            setSearching(false);
+            setTab('projects');
+            setSlug(null);
+          }}
         />
       ) : null}
       {told ? (

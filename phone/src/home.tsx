@@ -68,6 +68,8 @@ interface Home {
   listPeople: () => Promise<People | false>;
   /** Answers the address of the link. It cannot be asked for again. */
   invite: (share: Share) => Promise<string>;
+  /** Uses up a link that somebody sent, and answers the projects that it opens. */
+  join: (token: string) => Promise<{ slug: string; name: string }[]>;
   changePerson: (id: string, share: Pick<Share, 'role' | 'scope'>) => Promise<void>;
   /** Ends the access of a person, or cancels a link. False when another owner still shares with them. */
   stopSharing: (id: string) => Promise<boolean>;
@@ -404,6 +406,18 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
     [ask, listPeople],
   );
 
+  const join = useCallback(
+    async (token: string) => {
+      try {
+        return (await ask<{ projects: { slug: string; name: string }[] }>('/api/invites/accept', { token })).projects;
+      } finally {
+        // Also after an error: the answer can get lost when the link did work.
+        void refresh();
+      }
+    },
+    [ask, refresh],
+  );
+
   const changePerson = useCallback(
     async (id: string, share: Pick<Share, 'role' | 'scope'>) => {
       await ask(personPath(id), changeBody(share));
@@ -555,8 +569,8 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   }, [ask, change, listInbox, reload, told]);
 
   const home = useMemo<Home>(
-    () => ({ token, projects, open, offline, inbox, asked, people, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell, listPeople, invite, changePerson, stopSharing, review }),
-    [token, projects, open, offline, inbox, asked, people, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, listPeople, invite, changePerson, stopSharing, review],
+    () => ({ token, projects, open, offline, inbox, asked, people, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell, listPeople, invite, join, changePerson, stopSharing, review }),
+    [token, projects, open, offline, inbox, asked, people, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, listPeople, invite, join, changePerson, stopSharing, review],
   );
   return <HomeContext.Provider value={home}>{children}</HomeContext.Provider>;
 }
