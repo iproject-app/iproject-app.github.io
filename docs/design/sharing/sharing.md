@@ -5,12 +5,13 @@
 | A person can | Owner | Editor | Reviewer |
 |---|---|---|---|
 | See the project and its receipts | yes | yes | yes |
-| Say that an entry is right, or ask about it | yes | yes | yes |
+| Say that an entry is right, or ask about it | no | yes | yes |
+| Settle a question | yes | yes | their own |
 | Add and change entries, bills, contracts and receipts | yes | yes | no |
 | Rename or delete the project, and share it | yes | no | no |
 
 The data model, the requests and the rules of the server are in the server's
-[sharing page](https://github.com/iproject-app/iproject/blob/design/sharing-server/docs/design/sharing-server.md).
+[sharing page](https://github.com/iproject-app/iproject/blob/main/docs/design/sharing-server.md).
 
 ## Flow
 
@@ -25,7 +26,7 @@ flowchart LR
 
 | Component | Change |
 |---|---|
-| Website | `People` page, `/join/` page, review buttons |
+| Website | `People` page, `/join/` page, review buttons. The link can be copied or sent by WhatsApp |
 | Phone app | `People` and `Share` sheets, review buttons. The link goes out through the phone's Share sheet |
 | Both | The project list in `Share` has subcontracts under their project. A check on the project checks them all |
 | Both | The role comes with each project. What the role cannot do is not shown |
@@ -39,6 +40,10 @@ flowchart LR
 - Taking a project out of another one ends the access that came from there.
 - `People` shows only to someone who owns a project.
 - "Stop sharing" asks a second time.
-- The link opens the website. After that, the same sign-in works in the phone app.
-- A reviewer's screens are in the language of their phone or browser, English or Portuguese.
+- A person in the list opens with the same role and project choices as `Share`, and "Stop sharing" under them.
+- The link opens the website. It names the account that is signed in, and is used up only when the person agrees.
+- After that, the same sign-in works in the phone app.
+- An account that is refused at the sign-in can try another one.
+- On the website, a reviewer's screens are in the language of their browser, English or Portuguese. The phone app is in English.
 - A question shows in the owner's inbox until it is settled.
+- "Right" ends when the amount, the date or the payee of the entry changes.
