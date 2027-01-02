@@ -1,6 +1,7 @@
 import { Link, NavLink } from 'react-router-dom';
 import { useAuth0 } from '@auth0/auth0-react';
 import { useInbox } from '../lib/inbox';
+import { usePeople } from '../lib/usePeople';
 import { useTranslation } from '../i18n';
 
 const tabClass = ({ isActive }: { isActive: boolean }) =>
@@ -12,7 +13,8 @@ export function NavBar() {
   const { isAuthenticated, user, logout } = useAuth0();
   const { t, language, setLanguage } = useTranslation();
   const inbox = useInbox();
-  const waiting = inbox.items.length;
+  const { available: shares } = usePeople();
+  const waiting = inbox.items.length + inbox.asked.length;
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/85 backdrop-blur supports-[backdrop-filter]:bg-white/70">
@@ -44,6 +46,11 @@ export function NavBar() {
                 </span>
               )}
             </NavLink>
+            {shares && (
+              <NavLink to="/people" className={tabClass}>
+                {t('nav.people')}
+              </NavLink>
+            )}
           </nav>
         )}
 

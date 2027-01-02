@@ -6,6 +6,7 @@ import { contactSuggestions, normalizeContactName } from '../lib/contacts';
 import { formatDate, formatMoney } from '../lib/format';
 import { ApiError } from '../lib/api';
 import { findBillById, openBills } from '../lib/bills';
+import { reviewsOf, type Answer } from '../lib/reviews';
 import { dividedPayment, moveEffect, moveRefusal } from '../lib/move';
 import {
   validateExpense,
@@ -15,6 +16,7 @@ import { useTranslation, type TranslationKey } from '../i18n';
 import { AddExpenseFields } from './AddExpenseFields';
 import { BillBadge } from './BillBadge';
 import { BillPicker } from './BillPicker';
+import { EntryReviews } from './EntryReviews';
 import { CategoryBadge } from './CategoryBadge';
 import { MoveField, type Target } from './MoveField';
 import { ReceiptLink } from './ReceiptLink';
@@ -27,6 +29,10 @@ interface Props {
   saving: boolean;
   onSave: (next: ProjectData) => Promise<void>;
   onClose: () => void;
+  /** The person can look at it, and change nothing. */
+  readOnly?: boolean;
+  /** Without these nobody can say whether the entry is right. */
+  review?: { asked: boolean; onAnswer: (answer: Answer) => Promise<void> };
   /** Without these the entry cannot change projects. */
   move?: {
     /** Answers the slug of the new project. */
@@ -77,6 +83,8 @@ export function ExpenseDetailModal({
   saving,
   onSave,
   onClose,
+  readOnly,
+  review,
   move,
 }: Props) {
   const { t } = useTranslation();
@@ -270,7 +278,7 @@ export function ExpenseDetailModal({
             {mode === 'edit' ? t('edit.title') : t('detail.title')}
           </h2>
           <div className="flex items-center gap-1">
-            {mode === 'view' && (
+            {mode === 'view' && !readOnly && (
               <button
                 type="button"
                 onClick={enterEdit}
@@ -297,6 +305,7 @@ export function ExpenseDetailModal({
             {expense.receipt && (
               <ReceiptViewer filename={expense.receipt} slug={data.slug} />
             )}
+            {review && <EntryReviews key={expense.id} entryId={expense.id} reviews={reviewsOf(data, expense.id)} {...review} />}
             {errorMessage && (
               <p
                 role="alert"
@@ -305,7 +314,7 @@ export function ExpenseDetailModal({
                 {errorMessage}
               </p>
             )}
-            {confirmingDelete ? (
+            {readOnly ? null : confirmingDelete ? (
               <div
                 role="alertdialog"
                 aria-labelledby="confirm-delete-title"
@@ -424,7 +433,7 @@ function DetailBody({
           </p>
           {expense.payer && (
             <p className="truncate text-xs text-slate-500">
-              from {expense.payer}
+              {t('detail.from', { name: expense.payer })}
             </p>
           )}
         </div>

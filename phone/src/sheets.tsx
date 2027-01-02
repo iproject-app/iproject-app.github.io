@@ -5,6 +5,8 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
 import { findBillById, isBill, remainingOnBill } from '../../src/lib/bills';
 import { dividedPayment, moveEffect, moveRefusal } from '../../src/lib/move';
+import { mayChange, roleIn } from '../../src/lib/people';
+import { reviewsOf } from '../../src/lib/reviews';
 import { weeklyPayments } from '../../src/lib/payees';
 import { addUp, knowsParts, parentOf, partsOf } from '../../src/lib/subcontracts';
 import { byCategory, totalSpent } from '../../src/lib/summaries';
@@ -16,6 +18,8 @@ import { Form, PickDay, type Filled } from './Form';
 import { useHome, isReady } from './home';
 import { needs } from './lists';
 import { SIDE } from './look';
+import { PeopleCard } from './people';
+import { Answers, AskPage, RightOrNot, useAnswer } from './reviews';
 import { DeleteCard, PartOfCard, PartsCard, ProjectField, RenameCard } from './projects';
 import { Peek, Whole } from './Receipt';
 import { headers, inboxFilePath, receiptPath, SERVER, ServerError } from './server';
@@ -117,8 +121,14 @@ function PaidToPage({ name, entries, back }: { name: string; entries: Expense[];
 
 function EntrySheet({ project, entry, onClose, back, show, showOnly }: { project: ProjectData; entry: Expense } & Common) {
   const { open, projects, save, moveEntry, tell, token } = useHome();
-  const [page, setPage] = useState<'receipt' | 'others' | 'edit' | 'pay' | null>(null);
+  const [page, setPage] = useState<'receipt' | 'others' | 'edit' | 'pay' | 'ask' | null>(null);
   const [sharing, setSharing] = useState(false);
+  const role = roleIn(projects, project.slug);
+  const say = useAnswer(project.slug, entry.id);
+  const reviews = reviewsOf(project, entry.id);
+  // An older server takes no answers.
+  const asked = role !== 'owner' && project.reviews !== undefined;
+  const answers = asked ? <RightOrNot of={reviews} say={say} onAsk={() => setPage('ask')} /> : null;
   const all = project.expenses;
   const bill = isBill(entry);
   const left = bill ? remainingOnBill(entry, all) : 0;
@@ -184,7 +194,7 @@ function EntrySheet({ project, entry, onClose, back, show, showOnly }: { project
       back={back}
       onClose={onClose}
       actions={
-        bill && left > 0 ? (
+        !mayChange(role) ? answers : bill && left > 0 ? (
           <>
             <Act main label="I paid it" onPress={() => setPage('pay')} />
             <Act label="Edit" onPress={() => setPage('edit')} />
@@ -197,7 +207,9 @@ function EntrySheet({ project, entry, onClose, back, show, showOnly }: { project
         )
       }
       page={
-        page === 'receipt' && path ? (
+        page === 'ask' ? (
+          <AskPage back={to} say={say} />
+        ) : page === 'receipt' && path ? (
           <Page title={bill ? 'The bill' : 'The receipt'} back={to}><Whole path={path} isPdf={pdf} /></Page>
         ) : page === 'others' ? (
           <PaidToPage name={name} entries={all} back={to} />
@@ -205,7 +217,7 @@ function EntrySheet({ project, entry, onClose, back, show, showOnly }: { project
           <Form
             title="Check the entry"
             back={to}
-            canMove={projects?.find((p) => p.slug === project.slug)?.role !== 'reviewer'}
+            canMove
             leaving={({ category, isBill: still }) => leavingText({ ...entry, category, kind: still ? 'bill' : 'expense' }, project)}
             start={{ ...entry, isBill: bill, slug: project.slug }}
             custom={project.customCategories}
@@ -234,6 +246,8 @@ function EntrySheet({ project, entry, onClose, back, show, showOnly }: { project
         ) : null
       }
     >
+      <Answers of={reviews} say={say} />
+      {answers && mayChange(role) ? <Part title="Is this right?"><View style={s.two}>{answers}</View></Part> : null}
       {path ? (
         <Part title={bill ? 'The bill' : 'The receipt'} onPress={() => setPage('receipt')}><Peek path={path} isPdf={pdf} /></Part>
       ) : (
@@ -423,10 +437,10 @@ function Tall(what: { path: string; isPdf: boolean }) {
 
 function ProjectSheet({ project, onClose, onAdd, show, back }: { project: ProjectData } & Common) {
   const { projects, open } = useHome();
-  const [page, setPage] = useState<'contract' | 'name' | 'partOf' | 'parts' | 'delete' | null>(null);
+  const [page, setPage] = useState<'contract' | 'name' | 'partOf' | 'parts' | 'people' | 'delete' | null>(null);
   const leave = () => setPage(null);
-  // An older server says no role. It refuses by itself what is not allowed.
-  const role = projects?.find((p) => p.slug === project.slug)?.role ?? 'owner';
+  const role = roleIn(projects, project.slug);
+  const edits = mayChange(role);
   const known = projects ?? [];
   const parent = parentOf(known, project.slug);
   const parts = partsOf(known, project.slug);
@@ -445,7 +459,7 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
       money={['Paid ', money(totalSpent(all)), toGo > 0 ? `, ${money(toGo)} to go` : '']}
       back={back}
       onClose={onClose}
-      actions={empty ? null : (
+      actions={empty || !edits ? null : (
         <>
           <Act main label="Add receipts" onPress={onAdd} />
           {contract || parts.length ? null : <Act label="Add a contract" onPress={() => setPage('contract')} />}
@@ -456,11 +470,12 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
           : page === 'name' ? <RenameCard project={project} onClose={leave} />
             : page === 'partOf' ? <PartOfCard slug={project.slug} onClose={leave} />
             : page === 'parts' ? <PartsCard project={project} onClose={leave} />
+            : page === 'people' ? <PeopleCard slug={project.slug} onClose={leave} />
             : page === 'delete' ? <DeleteCard project={project} onDeleted={onClose} onClose={leave} />
               : null
       }
     >
-      {empty ? (
+      {empty && edits ? (
         <>
           <Part title="Start here" />
           <Sub title="Add a contract" note="A price and the dates" onPress={() => setPage('contract')} />
@@ -481,6 +496,7 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
         <>
           <Part title="This project" />
           <Sub title="Name" note={project.name} onPress={() => setPage('name')} />
+          <Sub title="Who can see it" note="Share it, or stop sharing" onPress={() => setPage('people')} />
           {knowsParts(known) && !parts.length ? <Sub title="Part of" note={parent?.name ?? 'Nothing'} onPress={() => setPage('partOf')} /> : null}
           {knowsParts(known) && !parent ? <Sub title="Put projects in it" note={parts.length ? count(parts.length, 'subcontract') : 'They become its subcontracts'} onPress={() => setPage('parts')} /> : null}
           <Sub gone title="Delete project" note={parts.length ? 'Its subcontracts stay' : all.length ? 'Asks first' : 'Nothing in it yet'} onPress={() => setPage('delete')} />
@@ -491,6 +507,7 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
 }
 
 function ContractSheet({ project, onClose, onAdd, back }: { project: ProjectData } & Common) {
+  const { projects } = useHome();
   const [page, setPage] = useState<'edit' | 'payments' | 'plan' | null>(null);
   const contract = contractOf(project);
   const to = { to: 'Contract', onPress: () => setPage(null) };
@@ -507,12 +524,12 @@ function ContractSheet({ project, onClose, onAdd, back }: { project: ProjectData
       top={<Meter part={contract.paid} whole={contract.agreed} label={`${money(contract.paid)} of ${money(contract.agreed)} paid`} />}
       back={back}
       onClose={onClose}
-      actions={
+      actions={mayChange(roleIn(projects, project.slug)) ? (
         <>
           <Act main label="Add a payment" onPress={onAdd} />
           <Act label="Edit" onPress={() => setPage('edit')} />
         </>
-      }
+      ) : null}
       page={
         page === 'edit' ? (
           <ContractForm project={project} back={to} />
@@ -614,6 +631,7 @@ const s = StyleSheet.create({
   note: { paddingHorizontal: SIDE, paddingTop: 10 },
   both: { paddingHorizontal: SIDE, paddingBottom: 40 },
   gap: { height: 24 },
+  two: { flexDirection: 'row', gap: 10, marginTop: 10 },
   tall: { height: 460, marginHorizontal: -SIDE, marginTop: 8 },
   discard: { flexDirection: 'row', paddingHorizontal: SIDE, paddingTop: 26 },
   form: { paddingHorizontal: SIDE, paddingBottom: 40 },

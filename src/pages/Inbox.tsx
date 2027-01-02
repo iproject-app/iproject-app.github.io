@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { plainButton } from '../components/buttons';
 import { Banner } from '../components/Banner';
 import { InboxDropZone } from '../components/InboxDropZone';
 import { InboxRow, ReadingRow } from '../components/InboxRow';
 import { isChecking, isReady, openable, totalInBRL, useInbox, type InboxItem } from '../lib/inbox';
-import { formatMoney } from '../lib/format';
+import { formatDate, formatMoney } from '../lib/format';
 import { useProjects } from '../lib/projects';
 import { useTranslation } from '../i18n';
 
@@ -18,7 +20,7 @@ export function Inbox() {
   const reading = inbox.items.filter((item) => item.status === 'reading' || isChecking(item));
   const ready = inbox.items.filter(isReady);
   const needsLook = openable(inbox.items).filter((item) => !isReady(item) && !isChecking(item));
-  const nothing = inbox.items.length === 0 && inbox.uploads.length === 0;
+  const nothing = !inbox.asked.length && inbox.items.length === 0 && inbox.uploads.length === 0;
 
   const saveReady = async () => {
     setSaving(true);
@@ -107,6 +109,28 @@ export function Inbox() {
                 </li>
               ))}
             </ul>
+          )}
+
+          {inbox.asked.length > 0 && (
+            <Group title={t('inbox.questions')} count={inbox.asked.length}>
+              {inbox.asked.map((question) => (
+                <li key={`${question.entryId} ${question.by.id}`} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <Link to={`/projects/${question.projectSlug}`} state={{ entry: question.entryId }} className="min-w-0 flex-1 basis-60 rounded-md hover:underline">
+                    <span className="block font-medium text-slate-900">{t('review.asks', { name: question.by.name ?? t('people.someone') })}</span>
+                    <span className="block break-words text-slate-900">{question.note}</span>
+                    <span className="block text-sm text-slate-500">
+                      {t('inbox.questionAbout', {
+                        payee: question.entry.payee,
+                        amount: formatMoney(question.entry.amount, question.entry.currency),
+                        date: formatDate(question.entry.date),
+                        project: question.projectName,
+                      })}
+                    </span>
+                  </Link>
+                  <button type="button" onClick={() => void inbox.settle(question)} className={plainButton}>{t('review.settle')}</button>
+                </li>
+              ))}
+            </Group>
           )}
 
           {sending.length + reading.length > 0 && (

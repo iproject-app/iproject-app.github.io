@@ -1,5 +1,7 @@
 import { canBePart, canHold, partsOf } from '../lib/subcontracts';
+import { nameOf, whoGains } from '../lib/people';
 import type { Project } from '../lib/types';
+import { usePeople } from '../lib/usePeople';
 import { useTranslation } from '../i18n';
 
 /** Where a project belongs, before it is saved. */
@@ -35,6 +37,9 @@ interface Props {
 
 export function GroupSettings({ slug, projects, value, onChange, disabled }: Props) {
   const { t } = useTranslation();
+  const { people } = usePeople();
+  const moves = groupingChanges(slug, groupingOf(projects, slug), value).filter(([, to]) => to);
+  const gain = people ? whoGains(people.people, moves) : [];
   const holders = canHold(projects, slug);
   const offered = canBePart(projects, slug);
   return (
@@ -75,6 +80,11 @@ export function GroupSettings({ slug, projects, value, onChange, disabled }: Pro
           </div>
         </fieldset>
       )}
+      <p aria-live="polite" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 empty:hidden">
+        {gain.length > 0
+          ? t('people.gain', { names: gain.map(({ person, role }) => `${nameOf(person) ?? t('people.someone')} (${t(`role.${role}`)})`).join(', ') })
+          : people === false && moves.length > 0 ? t('people.gainUnknown') : null}
+      </p>
     </div>
   );
 }

@@ -129,7 +129,7 @@ for (const width of [390, 1200]) {
       );
       await expect(page).toHaveURL(/\/inbox$/);
       await expect(page.getByRole('region', { name: 'Ready' }).getByRole('listitem')).toHaveCount(3);
-      await expect(page.getByLabel('3 receipts waiting')).toBeVisible();
+      await expect(page.getByLabel('3 waiting')).toBeVisible();
     });
 
     test('ready receipts are saved together and the save can be undone', async ({ page }, info) => {

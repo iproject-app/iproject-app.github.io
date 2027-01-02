@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { useApi } from './api';
+import { afterChange, withReview, type Review } from './reviews';
 import { requiresReload, saveErrorKind, type SaveError } from './saveErrors';
 import type { ProjectData } from './types';
 
@@ -121,11 +122,15 @@ function projectSession(api: ReturnType<typeof useApi>, slug: string | undefined
     setRevision,
     assertWritable,
     recordFailure,
+    /** Shows an answer that the server has. It is no change of the project. */
+    reviewed: (review: Review) => {
+      if (state.data) update({ data: { ...state.data, reviews: withReview(state.data.reviews, review) } });
+    },
     save: async (next: ProjectData) => {
       if (!slug || !loaded || state.loading) throw new Error('No project loaded.');
       // Keep even rejected edits available on screen; only explicit reload
       // replaces them with server data. A conflict revision is never adopted.
-      update({ data: next, unsaved: true });
+      update({ data: afterChange(state.data, next), unsaved: true });
       if (blocked) throw blocked;
       pending = next;
       running ??= drain();
@@ -171,6 +176,7 @@ export function useProjectData(slug: string | undefined) {
     ...state, save: session.save, refetch: session.refetch,
     getRevision: session.getRevision, setRevision: session.setRevision,
     assertWritable: session.assertWritable, recordFailure: session.recordFailure,
+    reviewed: session.reviewed,
     evict: () => sessions.evict(slug),
   };
 }

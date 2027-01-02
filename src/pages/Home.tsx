@@ -3,6 +3,7 @@ import { useAuth0 } from '@auth0/auth0-react';
 import { useNavigate } from 'react-router-dom';
 import { useApi } from '../lib/api';
 import { useInbox } from '../lib/inbox';
+import { changeable } from '../lib/people';
 import { useProjects } from '../lib/projects';
 import { useTotals } from '../lib/projectTotals';
 import { grouped } from '../lib/subcontracts';
@@ -53,7 +54,7 @@ export function Home() {
         </button>
       </header>
 
-      {inbox.available && Boolean(projects?.length) && (
+      {inbox.available && changeable(projects ?? []).length > 0 && (
         <div className="mt-6">
           <InboxDropZone
             onFiles={(files) => {

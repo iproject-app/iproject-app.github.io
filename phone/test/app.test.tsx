@@ -16,8 +16,10 @@ jest.mock('../src/signin', () => ({ recall: async () => true, accessToken: async
 jest.mock('../src/files', () => ({ ...jest.requireActual('../src/files'), readForSending: async () => 'QUJD', keepCopy: async (file: object) => file }));
 jest.mock('react-native-webview', () => ({ WebView: () => null }));
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
+jest.spyOn(jest.requireActual<typeof import('react-native')>('react-native').Share, 'share');
 jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [null, jest.fn()] }));
 
+import { Share } from 'react-native';
 import { App } from '../src/App';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -401,13 +403,13 @@ test('a project that somebody else deleted closes, and is not a lost connection'
 
 test('the color that is picked is kept for the next time', async () => {
   const first = await render(<App />);
-  await press('You, color and sign out');
+  await press('You, people, color and sign out');
   expect(await screen.findByText('ana@example.com')).toBeTruthy();
   await fireEvent.press(screen.getByRole('radio', { name: 'Blue' }));
   expect(screen.getByRole('radio', { name: 'Blue', checked: true })).toBeTruthy();
   await first.unmount();
   await render(<App />);
-  await press('You, color and sign out');
+  await press('You, people, color and sign out');
   expect(await screen.findByRole('radio', { name: 'Blue', checked: true })).toBeTruthy();
 });
 
@@ -705,4 +707,179 @@ test('a receipt that is added from a project with subcontracts asks which one', 
   expect(await screen.findByRole('button', { name: 'Flooring' })).toBeTruthy();
   await press('Flooring');
   expect(await screen.findByRole('button', { name: 'Project, Beach house - Flooring' })).toBeTruthy();
+});
+
+describe('sharing', () => {
+  type Role = 'owner' | 'member' | 'reviewer';
+  let roles: Record<string, Role>;
+  let people: { people: object[]; links: object[] };
+  let questions: object[];
+  const given = (slug: string, role: Role, from: string | null = null) => ({ slug, name: slug, role, from });
+  const shared = Share.share as jest.Mock;
+
+  beforeEach(() => {
+    roles = {};
+    questions = [];
+    people = { people: [{ id: 'ana', name: 'Ana Duarte', email: 'ana@example.com', role: 'member', allProjects: false, projects: [given('beach-house', 'member')] }], links: [] };
+    shared.mockReset().mockResolvedValue({ action: 'sharedAction' });
+    const usual = global.fetch as jest.Mock;
+    global.fetch = jest.fn(async (url: string, init: { body?: string }) => {
+      const path = url.replace('https://api.iproject.app', '');
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      const ours = /^\/api\/(people|invites)|\/reviews$/.test(path);
+      if (!ours) {
+        const response = await usual(url, init);
+        return { ...response, json: async () => {
+          const answer = await response.json();
+          if (path === '/api/projects' && !body) return { projects: answer.projects.map((p: { slug: string }) => ({ ...p, role: roles[p.slug] ?? 'owner' })) };
+          return path === '/api/inbox' && !body ? { ...answer, questions } : answer;
+        } };
+      }
+      calls.push({ path, body });
+      const status = meanwhile?.(path, body) ?? 200;
+      const answer = path === '/api/people' ? people
+        : path === '/api/invites' ? { id: 'l1', url: 'https://iproject.app/join/abc' }
+          : path.endsWith('/reviews') ? { entryId: body.entryId, state: body.state, note: body.note ?? '', at: '2026-12-13T10:00:00Z', by: { id: body.by ?? 'me', name: 'Marcos' }, mine: !body.by }
+            : { stopped: true };
+      return { ok: status === 200, status, json: async () => answer };
+    }) as never;
+  });
+
+  const toPeople = async () => {
+    await render(<App />);
+    await press('You, people, color and sign out');
+    await press(/^People/);
+  };
+
+  test('a house is shared with its subcontracts, and the link goes to another app', async () => {
+    house();
+    await toPeople();
+    await press('Share with someone');
+    await fireEvent.changeText(await screen.findByLabelText('Who'), 'Paulo Duarte');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Reviewer' }));
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'Beach house' }));
+    expect(screen.getByRole('checkbox', { name: 'Flooring', checked: true, disabled: true })).toBeTruthy();
+    await press('Send the link');
+    expect(await screen.findByText('https://iproject.app/join/abc')).toBeTruthy();
+    expect(posts('/api/invites')[0].body).toEqual({ name: 'Paulo Duarte', role: 'reviewer', projects: ['beach-house'] });
+    expect(shared).toHaveBeenCalledWith({ message: expect.stringContaining('https://iproject.app/join/abc') });
+  });
+
+  test('a link without a name or a project is not made', async () => {
+    house();
+    await toPeople();
+    await press('Share with someone');
+    await press('Send the link');
+    expect(await screen.findByText('Who is it for?')).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Who'), 'Paulo');
+    await press('Send the link');
+    expect(await screen.findByText('Pick at least one project.')).toBeTruthy();
+    expect(posts('/api/invites')).toEqual([]);
+  });
+
+  test('sharing stops only after a second time', async () => {
+    house();
+    await toPeople();
+    await press(/^Ana Duarte, Editor, Beach house/);
+    await press(/^Stop sharing/);
+    expect(await screen.findByText('Ana Duarte stops seeing your projects at once.')).toBeTruthy();
+    expect(posts('/api/people/')).toEqual([]);
+    await press('Stop sharing');
+    await waitFor(() => expect(posts('/api/people/')).toEqual([{ path: '/api/people/ana', body: { stop: true } }]));
+    expect(await screen.findByRole('button', { name: 'Share with someone' })).toBeTruthy();
+  });
+
+  test('a change that fails stays open and says so', async () => {
+    house();
+    await toPeople();
+    await press(/^Ana Duarte/);
+    await fireEvent.press(screen.getByRole('radio', { name: 'Reviewer' }));
+    meanwhile = (path) => (path === '/api/people/ana' ? 500 : undefined);
+    await press('Save');
+    expect(await screen.findByText(/^That did not work/)).toBeTruthy();
+    meanwhile = null;
+    await press('Save');
+    await waitFor(() => expect(posts('/api/people/ana').at(-1)?.body).toEqual({ role: 'reviewer', projects: ['beach-house'] }));
+  });
+
+  test('a project tells who can see it', async () => {
+    house();
+    await render(<App />);
+    await press(/^Lisbon trip/);
+    await press('Details');
+    await press(/^Who can see it/);
+    expect(await screen.findByText('Only you can open it.')).toBeTruthy();
+  });
+
+  test('a project goes into a shared one only after the people are named', async () => {
+    house();
+    projects['lisbon-trip'].partOf = null;
+    await render(<App />);
+    await press(/^Lisbon trip/);
+    await press('Details');
+    await press('Part of, Nothing');
+    await press('Beach house');
+    expect(await screen.findByText('These people get access to what you put together: Ana Duarte (Editor).')).toBeTruthy();
+    expect(posts('/part-of')).toEqual([]);
+    await press('Put it in');
+    await waitFor(() => expect(posts('/part-of').map((c) => c.body)).toEqual([{ to: 'beach-house' }]));
+  });
+
+  test('a project goes into one that nobody else sees at once', async () => {
+    house();
+    people.people = [];
+    projects['lisbon-trip'].partOf = null;
+    await render(<App />);
+    await press(/^Lisbon trip/);
+    await press('Details');
+    await press('Part of, Nothing');
+    await press('Beach house');
+    await waitFor(() => expect(posts('/part-of').map((c) => c.body)).toEqual([{ to: 'beach-house' }]));
+    expect(screen.queryByText('Put it in')).toBeNull();
+  });
+
+  test('a reviewer asks about an entry, and can change nothing', async () => {
+    roles = { flooring: 'reviewer' };
+    projects.flooring = { ...projects.flooring, reviews: [] };
+    await openEntry();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add receipts' })).toBeNull();
+    await press('A question');
+    await fireEvent.changeText(await screen.findByLabelText('What is your question?'), 'This one was 4.500.');
+    await press('Send the question');
+    expect(await screen.findByText('You asked')).toBeTruthy();
+    expect(posts('/reviews')).toEqual([{ path: '/api/projects/flooring/reviews', body: { entryId: 'm7', state: 'question', note: 'This one was 4.500.' } }]);
+  });
+
+  test('a reviewer says that an entry is right', async () => {
+    roles = { flooring: 'reviewer' };
+    projects.flooring = { ...projects.flooring, reviews: [] };
+    await openEntry();
+    await press('It is right');
+    expect(await screen.findByText('You said that it is right')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'It is right' })).toBeNull();
+  });
+
+  test('a reviewer sees no way to change the project or its contract, and no people', async () => {
+    roles = { flooring: 'reviewer' };
+    await render(<App />);
+    await press(/^Flooring/);
+    await press('Details');
+    await press(/^The agreed price/);
+    expect(await screen.findByText('The price')).toBeTruthy();
+    for (const name of ['Edit', 'Add a payment', 'Add receipts', /^Who can see it/, /^Delete project/]) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
+  test('the owner finds a question in the inbox and settles it', async () => {
+    const asks = { entryId: 'm7', state: 'question' as const, note: 'This one was 4.500.', at: '2026-12-13T10:00:00Z', by: { id: 'marcos', name: 'Marcos Pereira' }, mine: false };
+    projects.flooring = { ...projects.flooring, reviews: [asks] };
+    questions = [{ ...asks, projectSlug: 'flooring', projectName: 'Flooring', entry: { payee: 'Marcos Pereira', date: '2026-12-11', amount: 4000, currency: 'BRL' } }];
+    await render(<App />);
+    await fireEvent.press(await screen.findByRole('tab', { name: 'Inbox 1' }));
+    await press(/^Marcos Pereira asks/);
+    await press('Settled');
+    await waitFor(() => expect(posts('/reviews')).toEqual([{ path: '/api/projects/flooring/reviews', body: { entryId: 'm7', state: 'settled', by: 'marcos' } }]));
+    expect(await screen.findByText(/asked. Settled$/)).toBeTruthy();
+    expect(screen.queryByText('Is this right?')).toBeNull();
+  });
 });

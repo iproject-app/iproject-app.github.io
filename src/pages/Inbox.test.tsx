@@ -157,7 +157,7 @@ describe('Inbox', () => {
     refuse = false;
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByText(/wasn't sent/)).not.toBeInTheDocument());
-    expect(screen.getByText('Payee b.pdf')).toBeInTheDocument();
+    expect(await screen.findByText('Payee b.pdf')).toBeInTheDocument();
   });
 
   it('shows the inbox in Portuguese', async () => {

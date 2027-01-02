@@ -40,7 +40,7 @@ function Mark({ of, size }: { of: Who | null; size: number }) {
 
 export function You({ of, onPress }: { of: Who | null; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="You, color and sign out" hitSlop={6} onPress={onPress} style={({ pressed }) => pressed && s.pressed}>
+    <Pressable accessibilityRole="button" accessibilityLabel="You, people, color and sign out" hitSlop={6} onPress={onPress} style={({ pressed }) => pressed && s.pressed}>
       <Mark of={of} size={48} />
     </Pressable>
   );
@@ -52,7 +52,7 @@ const COLORS: { id: LookName; label: string }[] = [
   { id: 'blue', label: 'Blue' },
 ];
 
-export function YouCard({ of, now, onLook, onSignOut, onClose }: { of: Who | null; now: LookName; onLook: (next: LookName) => void; onSignOut: () => void; onClose: () => void }) {
+export function YouCard({ of, now, onLook, onPeople, onSignOut, onClose }: { of: Who | null; now: LookName; /** Without it, the person owns no project to share. */ onPeople?: () => void; onLook: (next: LookName) => void; onSignOut: () => void; onClose: () => void }) {
   const look = useLook();
   return (
     <Card title="You" onClose={onClose}>
@@ -67,6 +67,7 @@ export function YouCard({ of, now, onLook, onSignOut, onClose }: { of: Who | nul
               </View>
             </View>
           ) : null}
+          {onPeople ? <View style={s.people}><Sub title="People" note="Who can open your projects" onPress={onPeople} /></View> : null}
           <Part title="Color" />
           <View style={s.colors}>
             {COLORS.map(({ id, label }) => (
@@ -96,5 +97,6 @@ const s = StyleSheet.create({
   ring: { alignSelf: 'stretch', padding: 3, borderWidth: 3, borderRadius: 22 },
   swatch: { height: 78, borderRadius: 15, borderWidth: 1.5 },
   label: { fontFamily: font.bold, fontSize: 16, marginTop: 4 },
+  people: { paddingTop: 8 },
   out: { borderTopWidth: 1 },
 });
