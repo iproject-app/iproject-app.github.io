@@ -95,3 +95,8 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: The published site says which links open the phone app
+        run: |
+          curl --fail --silent --show-error --retry 8 --retry-delay 5 --retry-all-errors \
+            https://iproject.app/.well-known/apple-app-site-association | grep KRU5V3NCWA.app.iproject.phone

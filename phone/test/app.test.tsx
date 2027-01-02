@@ -1,9 +1,10 @@
-import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { InboxItem } from '../../src/lib/inboxItem';
 import type { ProjectData } from '../../src/lib/types';
 
 const mockShared = { now: [] as object[], clear: jest.fn() };
 const mockKept = new Map<string, string>();
+const mockSign = { inside: true };
 jest.mock('expo-secure-store', () => ({
   getItemAsync: async (key: string) => mockKept.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => void mockKept.set(key, value),
@@ -12,15 +13,17 @@ jest.mock('expo-sharing', () => ({
   shareAsync: jest.fn(),
   useIncomingShare: () => ({ resolvedSharedPayloads: mockShared.now, clearSharedPayloads: mockShared.clear, isResolving: false, refreshSharePayloads: jest.fn() }),
 }));
-jest.mock('../src/signin', () => ({ recall: async () => true, accessToken: async () => 'token', signIn: jest.fn(), signOut: jest.fn(async () => undefined), who: async () => ({ name: 'Ana Prado', email: 'ana@example.com' }), SignedOut: class extends Error {} }));
+jest.mock('../src/signin', () => ({ recall: async () => mockSign.inside, accessToken: async () => 'token', signIn: jest.fn(), signOut: jest.fn(async () => undefined), who: async () => ({ name: 'Ana Prado', email: 'ana@example.com' }), SignedOut: class extends Error {} }));
 jest.mock('../src/files', () => ({ ...jest.requireActual('../src/files'), readForSending: async () => 'QUJD', keepCopy: async (file: object) => file }));
 jest.mock('react-native-webview', () => ({ WebView: () => null }));
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
 jest.spyOn(jest.requireActual<typeof import('react-native')>('react-native').Share, 'share');
 jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [null, jest.fn()] }));
 
-import { Share } from 'react-native';
+import { Linking, Share } from 'react-native';
 import { App } from '../src/App';
+import { joinToken } from '../src/join';
+import { signIn, signOut } from '../src/signin';
 
 configure({ asyncUtilTimeout: 8000 });
 
@@ -107,6 +110,7 @@ beforeEach(() => {
   inbox = [];
   calls = [];
   mockKept.clear();
+  mockSign.inside = true;
   meanwhile = null;
   refusal = {};
   mockShared.now = [];
@@ -881,5 +885,117 @@ describe('sharing', () => {
     await waitFor(() => expect(posts('/reviews')).toEqual([{ path: '/api/projects/flooring/reviews', body: { entryId: 'm7', state: 'settled', by: 'marcos' } }]));
     expect(await screen.findByText(/asked. Settled$/)).toBeTruthy();
     expect(screen.queryByText('Is this right?')).toBeNull();
+  });
+});
+
+describe('a link that shares projects', () => {
+  const LINK = 'https://iproject.app/join/abc_D-9';
+  let first: string | null;
+  let opens: (url: string) => void;
+  const accepted = () => posts('/api/invites/accept');
+
+  beforeEach(() => {
+    first = LINK;
+    opens = () => undefined;
+    (signIn as jest.Mock).mockReset().mockResolvedValue(true);
+    (signOut as jest.Mock).mockClear();
+    jest.spyOn(Linking, 'getInitialURL').mockImplementation(async () => first);
+    const listeners = new Set<(event: { url: string }) => void>();
+    jest.spyOn(Linking, 'addEventListener').mockImplementation(((_: string, run: (event: { url: string }) => void) => {
+      listeners.add(run);
+      return { remove: () => listeners.delete(run) };
+    }) as never);
+    opens = (url) => listeners.forEach((run) => run({ url }));
+    const usual = global.fetch as jest.Mock;
+    global.fetch = jest.fn(async (url: string, init: { body?: string }) => {
+      if (!url.endsWith('/api/invites/accept')) return usual(url, init);
+      const body = JSON.parse(init.body ?? '');
+      calls.push({ path: '/api/invites/accept', body });
+      const status = meanwhile?.('/api/invites/accept', body) ?? 200;
+      const made = status === 200 ? [make('Beach house')] : [];
+      return { ok: status === 200, status, json: async () => ({ projects: made }) };
+    }) as never;
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  test('opens the projects only after a tap, and then shows them in the list', async () => {
+    await render(<App />);
+    expect(await screen.findByText('Projects were shared with you')).toBeTruthy();
+    expect(await screen.findByText(/^You are signed in as ana@example.com/)).toBeTruthy();
+    expect(accepted()).toEqual([]);
+    await press('Open the projects');
+    expect(await screen.findByText('You can open these now')).toBeTruthy();
+    expect(screen.getByText('Beach house')).toBeTruthy();
+    expect(accepted().map((c) => c.body)).toEqual([{ token: 'abc_D-9' }]);
+    await press('See the projects');
+    expect(await screen.findByRole('button', { name: /^Beach house/ })).toBeTruthy();
+    expect(screen.queryByText('You can open these now')).toBeNull();
+  });
+
+  test('waits until the person has signed in', async () => {
+    mockSign.inside = false;
+    await render(<App />);
+    expect(await screen.findByText('Projects were shared with you. Sign in to open them.')).toBeTruthy();
+    await press('Sign in');
+    expect(await screen.findByRole('button', { name: 'Open the projects' })).toBeTruthy();
+    expect(accepted()).toEqual([]);
+  });
+
+  test('comes back after another account signs in', async () => {
+    await render(<App />);
+    await press('Use another account');
+    await press('Sign in');
+    await press('Open the projects');
+    expect(signOut).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(accepted().map((c) => c.body)).toEqual([{ token: 'abc_D-9' }]));
+  });
+
+  test.each([[410, /^This link was used already/], [409, /^This is your own link/]])('that the server refuses with %s says why and cannot be tried again', async (status, says) => {
+    await render(<App />);
+    meanwhile = (path) => (path === '/api/invites/accept' ? status : undefined);
+    await press('Open the projects');
+    expect(await screen.findByText(says)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open the projects' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use another account' })).toBeNull();
+  });
+
+  test('can be tried again when there was no connection', async () => {
+    await render(<App />);
+    meanwhile = (path) => {
+      if (path === '/api/invites/accept') throw new TypeError('Network request failed');
+    };
+    await press('Open the projects');
+    expect(await screen.findByText(/^That did not work/)).toBeTruthy();
+    meanwhile = null;
+    await press('Open the projects');
+    expect(await screen.findByText('You can open these now')).toBeTruthy();
+  });
+
+  test('that arrives while the app is open keeps what is open under it', async () => {
+    first = null;
+    await openEntry();
+    await press('Edit');
+    await fireEvent.changeText(await screen.findByLabelText('Paid to'), 'Marcos P.');
+    await act(async () => opens(LINK));
+    await press('Open the projects');
+    await press('See the projects');
+    await waitFor(() => expect(screen.queryByText('You can open these now')).toBeNull());
+    expect(screen.getByDisplayValue('Marcos P.')).toBeTruthy();
+  });
+
+  test('can be closed without using it up', async () => {
+    await render(<App />);
+    await screen.findByText('Projects were shared with you');
+    await press('Close');
+    await waitFor(() => expect(screen.queryByText('Projects were shared with you')).toBeNull());
+    expect(accepted()).toEqual([]);
+  });
+
+  test.each([null, 'app.iproject.phone://auth?code=1', 'https://iproject.app/', 'https://iproject.app/join/', 'https://iproject.app/projects/join/abc', 'https://example.com/join/abc', 'app.iproject.phone://join/abc', 'https://iproject.app.example.com/join/abc'])('is not %s', (url) => {
+    expect(joinToken(url)).toBeNull();
+  });
+
+  test.each([LINK, `${LINK}/`, `${LINK}?from=chat`])('is %s', (url) => {
+    expect(joinToken(url)).toBe('abc_D-9');
   });
 });

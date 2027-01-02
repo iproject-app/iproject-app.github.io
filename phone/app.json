@@ -12,6 +12,8 @@
       "bundleIdentifier": "app.iproject.phone",
       "appleTeamId": "KRU5V3NCWA",
       "supportsTablet": false,
+      "buildNumber": "3",
+      "associatedDomains": ["applinks:iproject.app"],
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
