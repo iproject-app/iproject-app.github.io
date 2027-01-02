@@ -113,6 +113,11 @@ const press = async (name: string | RegExp) => {
   const found = await screen.findAllByRole('button', { name });
   await fireEvent.press(found[found.length - 1]);
 };
+/** Opens the list of projects and picks one. */
+const pick = async (name: string) => {
+  await press(/^Project, /);
+  await press(name);
+};
 const posts = (part: string) => calls.filter((c) => c.path.includes(part) && c.body !== undefined);
 
 async function openEntry() {
@@ -196,7 +201,7 @@ test('a receipt with a question cannot be saved until it is answered', async () 
   await fireEvent.press(await screen.findByText('Inbox 1'));
   await press(/^Casa Norte/);
   expect(await screen.findByRole('button', { name: 'Save', disabled: true })).toBeTruthy();
-  await press('Flooring');
+  await pick('Flooring');
   expect(await screen.findByRole('button', { name: 'Save to Flooring' })).toBeTruthy();
 });
 
@@ -204,7 +209,7 @@ test('what WhatsApp shares goes to the project that was picked, once it is read'
   mockShared.now = [{ contentUri: 'file:///one.jpg', contentType: 'image', contentMimeType: 'image/jpeg', originalName: 'one.jpg' }];
   await render(<App />);
   expect(await screen.findByText('Which project is it for?')).toBeTruthy();
-  await press('Flooring');
+  await pick('Flooring');
   await press('Add to inbox');
   await waitFor(() => expect(posts('/api/inbox')[0].body).toEqual({ originalName: 'one.jpg', contentBase64: 'QUJD' }));
   expect(mockShared.clear).toHaveBeenCalled();
@@ -300,9 +305,11 @@ test('a project that is not made says so and keeps its name', async () => {
 test('what WhatsApp shares can go to a project that does not exist yet', async () => {
   mockShared.now = [{ contentUri: 'file:///one.jpg', contentType: 'image', contentMimeType: 'image/jpeg', originalName: 'one.jpg' }];
   await render(<App />);
-  await press('New project');
+  await pick('New project');
   await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Garden wall');
-  await press('Create and add');
+  await press('Create');
+  expect(await screen.findByRole('button', { name: 'Project, Garden wall' })).toBeTruthy();
+  await press('Add to inbox');
   await waitFor(() => expect(posts('/api/inbox')).toHaveLength(1));
   expect(named('Garden wall')).toHaveLength(1);
   inbox = [waiting('new', { projectSlug: null, questions: [{ type: 'project' }] })];
@@ -314,9 +321,9 @@ test('a receipt in the inbox can go to a project that does not exist yet', async
   await render(<App />);
   await fireEvent.press(await screen.findByText('Inbox 1'));
   await press(/^Casa Norte/);
-  await press('New project');
+  await pick('New project');
   await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Garden wall');
-  await press('Create the project');
+  await press('Create');
   expect(await screen.findByRole('button', { name: 'Save to Garden wall' })).toBeTruthy();
 });
 
@@ -405,7 +412,7 @@ const ids = (slug: string) => projects[slug].expenses.map((e) => e.id);
 test('an entry moves to another project and opens there', async () => {
   await editEntry();
   expect(screen.queryByText(/stops counting/)).toBeNull();
-  await press('Electrical');
+  await pick('Electrical');
   expect(await screen.findByText('This payment stops counting toward the contract in Flooring.')).toBeTruthy();
   await press('Save and move');
   expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
@@ -419,9 +426,9 @@ test('an entry moves to another project and opens there', async () => {
 test('other changes are saved before an entry moves, also to a new project', async () => {
   await editEntry();
   await fireEvent.changeText(screen.getByLabelText('Amount, R$'), '4.100');
-  await press('New project');
+  await pick('New project');
   await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Well');
-  await press('Create the project');
+  await press('Create');
   await press('Save and move');
   expect(await screen.findByText('Weekly payment, for Well.')).toBeTruthy();
   expect(projects.well.expenses).toEqual([{ ...entry, amount: 4100 }]);
@@ -436,7 +443,7 @@ test('a bill says that its payments go with it', async () => {
   await press(/^Flooring/);
   await press(/^Pedra Clara, R\$ 2.860, Stone,/);
   await press('Edit');
-  await press('Electrical');
+  await pick('Electrical');
   expect(await screen.findByText('Its payment goes with it.')).toBeTruthy();
   await press('Save and move');
   await waitFor(() => expect(ids('electrical')).toEqual(['b1', 'p1']));
@@ -446,7 +453,7 @@ test('a payment of a bill says which bill it stops paying', async () => {
   const bill = { ...entry, id: 'b1', payee: 'Pedra Clara', amount: 9000, kind: 'bill' as const };
   projects.flooring = { ...projects.flooring, expenses: [bill, { ...entry, linkedTo: 'b1' }] };
   await editEntry();
-  await press('Electrical');
+  await pick('Electrical');
   expect(await screen.findByText('This payment stops counting toward the bill from Pedra Clara in Flooring.')).toBeTruthy();
 });
 
@@ -459,7 +466,7 @@ test.each([
   await editEntry();
   refusal = body;
   meanwhile = (path) => (path.endsWith('/move') ? status : undefined);
-  await press('Electrical');
+  await pick('Electrical');
   await press('Save and move');
   expect(await screen.findByText(says)).toBeTruthy();
   expect(ids('flooring')).toEqual(['m7']);
@@ -470,7 +477,7 @@ test('a change that was saved before the move failed is not called lost', async 
   await editEntry();
   meanwhile = (path) => (path.endsWith('/move') ? 500 : undefined);
   await fireEvent.changeText(screen.getByLabelText('Amount, R$'), '4.100');
-  await press('Electrical');
+  await pick('Electrical');
   await press('Save and move');
   expect(await screen.findByText('Saved, but not moved. Check your connection and try again.')).toBeTruthy();
   expect(projects.flooring.expenses[0].amount).toBe(4100);
@@ -490,7 +497,7 @@ test('a move whose answer is lost is asked again and ends in one entry', async (
     await response.json();
     throw new TypeError('Network request failed');
   }) as never;
-  await press('Electrical');
+  await pick('Electrical');
   await press('Save and move');
   expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
   expect([ids('flooring'), ids('electrical')]).toEqual([[], ['m7']]);
@@ -504,8 +511,64 @@ test('a move starts again from what somebody else saved first', async () => {
     projects.flooring = { ...projects.flooring, revision: 2, expenses: [entry, { ...entry, id: 'theirs' }] };
     return 409;
   };
-  await press('Electrical');
+  await pick('Electrical');
   await press('Save and move');
   expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
   expect([ids('flooring'), ids('electrical')]).toEqual([['theirs'], ['m7']]);
+});
+
+test('a long list of projects is in the order of the names and finds one without its accent', async () => {
+  for (const n of [8, 3, 5, 1, 7, 2, 6, 4]) make(`Project ${n}`);
+  projects.agua = { ...projects.flooring, slug: 'agua', name: 'Água', expenses: [] };
+  await openEntry();
+  await press('Edit');
+  await press('Project, Flooring');
+  const names = (await screen.findAllByText(/^(Água|Flooring|Project \d)$/)).map((t) => String(t.props.children));
+  expect(names.slice(-10)).toEqual(['Água', 'Flooring', ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Project ${n}`)]);
+  expect(screen.getByRole('button', { name: 'Flooring', selected: true })).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('Search the projects'), 'agu');
+  expect(screen.queryByText('Project 1')).toBeNull();
+  await press('Água');
+  expect(await screen.findByRole('button', { name: 'Project, Água' })).toBeTruthy();
+});
+
+test('a search that finds no project makes one with that name', async () => {
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) make(`Project ${n}`);
+  await openEntry();
+  await press('Edit');
+  await press('Project, Flooring');
+  await fireEvent.changeText(await screen.findByLabelText('Search the projects'), 'Pergola');
+  expect(await screen.findByText('No project has that name.')).toBeTruthy();
+  await press('New project “Pergola”');
+  expect(await screen.findByDisplayValue('Pergola')).toBeTruthy();
+  await press('Create');
+  expect(await screen.findByRole('button', { name: 'Project, Pergola' })).toBeTruthy();
+  expect(named('Pergola')).toHaveLength(1);
+});
+
+test('a short list has no search, and closing it changes nothing', async () => {
+  await editEntry();
+  await press('Project, Flooring');
+  expect(await screen.findByText('Which project?')).toBeTruthy();
+  expect(screen.queryByLabelText('Search the projects')).toBeNull();
+  await press('Close');
+  await waitFor(() => expect(screen.queryByText('Which project?')).toBeNull());
+  expect(await screen.findByRole('button', { name: 'Project, Flooring' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+});
+
+test('a project that the person may only look at is not in the list', async () => {
+  make('Roof');
+  const plain = global.fetch as unknown as (url: string, init: object) => Promise<{ json: () => Promise<{ projects?: { slug: string }[] }> }>;
+  global.fetch = jest.fn(async (url: string, init: object) => {
+    const response = await plain(url, init);
+    return { ...response, json: async () => {
+      const body = await response.json();
+      return url.endsWith('/api/projects') ? { projects: body.projects?.map((p) => ({ ...p, role: p.slug === 'roof' ? 'reviewer' : 'owner' })) } : body;
+    } };
+  }) as never;
+  await editEntry();
+  await press('Project, Flooring');
+  expect(await screen.findByRole('button', { name: 'Electrical' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Roof' })).toBeNull();
 });

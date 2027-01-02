@@ -2,12 +2,12 @@ import { useRef, useState } from 'react';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Act, Icon, Say } from './bits';
 import { isPdf, type Picked } from './files';
 import { font, SIDE, useLook } from './look';
-import { NewName, ProjectChips, useNewProject } from './projects';
+import { ProjectField } from './projects';
 import { Card } from './Sheet';
 import { count } from './words';
 
@@ -60,27 +60,14 @@ export function AddCard({ onPick, onClose }: { onPick: (way: Way) => void; onClo
 
 /** Receipts that came from the Share button of another app. */
 export function ShareCard({ files, onDone, onClose }: { files: Picked[]; onDone: (project?: string) => void; onClose: () => void }) {
-  const fresh = useNewProject();
   const [to, setTo] = useState('');
-  const naming = fresh.name !== null;
-  const done = async () => {
-    if (!naming) return onDone(to || undefined);
-    const slug = await fresh.make();
-    if (!slug) return;
-    // When the files fail after this, the project is there and picked.
-    setTo(slug);
-    onDone(slug);
-  };
   return (
     <Card title={`Add ${count(files.length, 'receipt')}`} onClose={onClose}>
       {() => (
         <View style={s.share}>
           <Say>{files.length === 1 ? 'Which project is it for?' : 'Which project are they for?'}</Say>
-          <ScrollView style={s.shrink} keyboardShouldPersistTaps="handled">
-            <ProjectChips now={to} first={{ id: '', label: 'Work it out' }} onPick={setTo} fresh={fresh} />
-          </ScrollView>
-          <NewName fresh={fresh} onDone={() => void done()} />
-          <View style={s.line}><Act main busy={fresh.busy} off={naming && !fresh.name?.trim()} label={naming ? 'Create and add' : 'Add to inbox'} onPress={() => void done()} /></View>
+          <ProjectField now={to} first={{ id: '', label: 'Work it out' }} onPick={setTo} />
+          <View style={s.line}><Act main label="Add to inbox" onPress={() => onDone(to || undefined)} /></View>
         </View>
       )}
     </Card>
@@ -147,8 +134,7 @@ const s = StyleSheet.create({
   way: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 68, paddingVertical: 8, paddingHorizontal: SIDE, borderBottomWidth: 1, borderBottomColor: 'transparent' },
   wayTitle: { fontFamily: font.bold, fontSize: 19, lineHeight: 25 },
   wayNote: { fontFamily: font.text, fontSize: 15, lineHeight: 20 },
-  share: { flexShrink: 1, paddingHorizontal: SIDE, paddingBottom: 6 },
-  shrink: { flexGrow: 0, flexShrink: 1 },
+  share: { paddingHorizontal: SIDE, paddingBottom: 6 },
   line: { flexDirection: 'row', marginTop: 20 },
   camera: { ...StyleSheet.absoluteFill, backgroundColor: '#000' },
   shut: { position: 'absolute', right: 14, width: 44, height: 44, borderRadius: 22, backgroundColor: '#0008', alignItems: 'center', justifyContent: 'center' },

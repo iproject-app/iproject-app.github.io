@@ -15,7 +15,7 @@ import { Form, PickDay, type Filled } from './Form';
 import { useHome, isReady } from './home';
 import { needs } from './lists';
 import { SIDE } from './look';
-import { DeleteCard, PickProject, RenameCard } from './projects';
+import { DeleteCard, ProjectField, RenameCard } from './projects';
 import { Peek, Whole } from './Receipt';
 import { headers, inboxFilePath, receiptPath, SERVER, ServerError } from './server';
 import { Page, Sheet } from './Sheet';
@@ -379,7 +379,7 @@ function InboxSheet({ item, onClose }: { item: InboxItem } & Common) {
     >
       {problem ? <View style={s.note}><Say ask>{problem}</Say></View> : null}
       {question?.type === 'project' ? (
-        <Part title="The project"><PickProject now={null} onPick={(projectSlug) => answer({ projectSlug })} /></Part>
+        <Part title="The project"><ProjectField now={null} onPick={(projectSlug) => answer({ projectSlug })} /></Part>
       ) : null}
       {question?.type === 'date' ? (
         <Part title="The date"><Chips of={question.options.map((id) => ({ id, label: longDay(id) }))} now={null} onPick={(date) => answer({ answers: { date } })} /></Part>
