@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { InboxItem } from '../../src/lib/inboxItem';
 import { isBill, remainingOnBill } from '../../src/lib/bills';
 import { byPayee } from '../../src/lib/payees';
+import { changeable, mayChange, roleIn } from '../../src/lib/people';
 import { totalSpent } from '../../src/lib/summaries';
 import { addUp, fullName, grouped, parentOf, partsOf, shortName, some, type Totals } from '../../src/lib/subcontracts';
 import type { Expense, Project, ProjectData } from '../../src/lib/types';
@@ -172,10 +173,10 @@ function PartList({ project, parts, onOpen, back, onNewPart, onSearch, show }: O
           <TotalRow key={part.slug} title={shortName(part.name, project.name)} totals={totalsOf([part], open)} onPress={() => onOpen(part.slug)} />
         ))}
         {itself && (itself.expenses.length || itself.plannedLabor) ? <TotalRow title="Not in a subcontract" totals={addUp([itself])} onPress={() => onOpen(project.slug, true)} /> : null}
-        <Pressable accessibilityRole="button" onPress={onNewPart} style={({ pressed }) => [s.newPart, { borderBottomColor: look.rule }, pressed && { backgroundColor: look.quiet }]}>
+        {(project.role ?? 'owner') === 'owner' ? <Pressable accessibilityRole="button" onPress={onNewPart} style={({ pressed }) => [s.newPart, { borderBottomColor: look.rule }, pressed && { backgroundColor: look.quiet }]}>
           <Icon name="plus" size={22} />
           <Text style={[s.newPartText, { color: look.text }]}>New subcontract</Text>
-        </Pressable>
+        </Pressable> : null}
       </ScrollView>
     </View>
   );
@@ -224,7 +225,7 @@ function ProjectList({ slug, title, back, onSearch, show }: { slug: string; titl
         refreshControl={pull}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={{ paddingBottom: ROOM_BELOW }}
-        ListEmptyComponent={project ? <Empty>Nothing here yet. Tap + to add a receipt.</Empty> : offline ? <Empty>The project did not load. Pull down to try again.</Empty> : <ActivityIndicator style={s.wait} />}
+        ListEmptyComponent={project ? <Empty>{mayChange(roleIn(projects, slug)) ? 'Nothing here yet. Tap + to add a receipt.' : 'Nothing here yet.'}</Empty> : offline ? <Empty>The project did not load. Pull down to try again.</Empty> : <ActivityIndicator style={s.wait} />}
         renderSectionHeader={({ section }) => <Heading>{section.title}</Heading>}
         renderItem={({ item }) => <EntryRow entry={item} all={entries} onPress={() => show({ kind: 'entry', slug, id: item.id })} />}
       />
@@ -265,7 +266,7 @@ export function needs(item: InboxItem): string {
 }
 
 export function InboxList({ show, onSearch }: { show: (what: Shown) => void; onSearch: () => void }) {
-  const { inbox, sending, sendAgain, forget, projects, refresh, keep, tell } = useHome();
+  const { inbox, asked, open, load, sending, sendAgain, forget, projects, refresh, keep, tell } = useHome();
   const [saving, setSaving] = useState(false);
   const pull = usePull(refresh);
   const inset = useSafeAreaInsets();
@@ -314,11 +315,25 @@ export function InboxList({ show, onSearch }: { show: (what: Shown) => void; onS
         )}
         {reading.length ? <Heading>{`Reading ${reading.length}`}</Heading> : null}
         {reading.map((item) => <Row key={item.id} title={item.fields.payee || item.originalName} note="You can leave, it goes on" />)}
+        {asked.length ? <Heading>Questions</Heading> : null}
+        {asked.map((question) => {
+          const { projectSlug: slug, entryId: id, entry } = question;
+          return (
+            <Row
+              key={`${id} ${question.by.id}`}
+              title={`${question.by.name ?? 'Someone'} asks`}
+              amount={money(entry.amount, entry.currency)}
+              note={question.note}
+              more={[entry.payee, question.projectName, shortDay(entry.date)].filter(Boolean).join(', ')}
+              onPress={() => void (open[slug] ? Promise.resolve() : load(slug)).then(() => show({ kind: 'entry', slug, id }), () => tell({ text: 'It did not load. Try again' }))}
+            />
+          );
+        })}
         {ask.length ? <Heading>Needs a look</Heading> : null}
         {ask.map((item) => line(item, needs(item), true))}
         {ready.length ? <Heading>Ready</Heading> : null}
         {ready.map((item) => line(item, [names.get(item.projectSlug ?? ''), item.fields.description].filter(Boolean).join(', ')))}
-        {inbox.length || sending.length ? null : <Empty>Nothing is waiting. Tap + to add receipts, or share them from another app.</Empty>}
+        {inbox.length || sending.length || asked.length ? null : <Empty>{projects?.length && !changeable(projects).length ? 'Nothing is waiting.' : 'Nothing is waiting. Tap + to add receipts, or share them from another app.'}</Empty>}
       </ScrollView>
       {ready.length ? (
         <View style={[s.saveAll, { bottom: Math.max(inset.bottom, 20) + 76 }]}>
@@ -401,7 +416,7 @@ export function Search({ onClose, show, onProject }: { onClose: () => void; show
   );
 }
 
-export function Foot({ at, waiting, onProjects, onInbox, onAdd }: { at: 'projects' | 'inbox'; waiting: number; onProjects: () => void; onInbox: () => void; onAdd: () => void }) {
+export function Foot({ at, waiting, onProjects, onInbox, onAdd }: { at: 'projects' | 'inbox'; waiting: number; onProjects: () => void; onInbox: () => void; onAdd?: () => void }) {
   const look = useLook();
   const inset = useSafeAreaInsets();
   const tab = (id: 'projects' | 'inbox', label: string, onPress: () => void) => (
@@ -415,9 +430,9 @@ export function Foot({ at, waiting, onProjects, onInbox, onAdd }: { at: 'project
         {tab('projects', 'Projects', onProjects)}
         {tab('inbox', waiting ? `Inbox ${waiting}` : 'Inbox', onInbox)}
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Add receipts" onPress={onAdd} style={({ pressed }) => [s.plus, { backgroundColor: look.text }, pressed && s.pressed]}>
+      {onAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add receipts" onPress={onAdd} style={({ pressed }) => [s.plus, { backgroundColor: look.text }, pressed && s.pressed]}>
         <Icon name="plus" size={28} color={look.back} />
-      </Pressable>
+      </Pressable> : null}
     </View>
   );
 }

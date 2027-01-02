@@ -23,7 +23,7 @@ interface Props {
   saving: boolean;
   onSave: (next: ProjectData) => Promise<void>;
   /** Persist a new project display name. Called only when the name actually
-   *  changes. Pass the full draft so a rejected rename can retain all edits. */
+   *  changes. Without it, the name stays. Pass the full draft so a rejected rename can retain all edits. */
   onRename?: (name: string, next: ProjectData) => Promise<void>;
   /** Soft-delete this project. The parent wires this to the delete API and
    *  is responsible for navigating away once the promise resolves. */
@@ -188,7 +188,7 @@ export function SettingsModal({
                   type="text"
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
-                  disabled={saving}
+                  disabled={saving || !onRename}
                   className="h-11 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 shadow-sm transition focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
                 />
               </label>

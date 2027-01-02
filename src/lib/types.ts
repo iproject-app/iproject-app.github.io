@@ -1,3 +1,5 @@
+import type { Review } from './reviews';
+
 export interface Project {
   slug: string;
   name: string;
@@ -59,4 +61,6 @@ export interface ProjectData {
    *  schedule helpers in lib/schedule.ts produce the matching keys. */
   approvedCheckpoints?: string[];
   claudeContext?: string;
+  /** What people said about its entries. An older server leaves it out. */
+  reviews?: Review[];
 }

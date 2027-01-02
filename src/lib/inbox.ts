@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { InboxEdit, InboxItem } from './inboxItem';
+import type { OpenQuestion } from './reviews';
 
 export type * from './inboxItem';
 
@@ -27,6 +28,11 @@ export interface Inbox {
   /** False until the server is known to have an inbox. */
   available: boolean;
   items: InboxItem[];
+  /** What people ask about entries in the projects that the person owns. */
+  asked: OpenQuestion[];
+  /** False when it failed. */
+  settle: (question: OpenQuestion) => Promise<boolean>;
+  refresh: () => Promise<void>;
   loading: boolean;
   /** The list could not be refreshed. */
   offline: boolean;
@@ -48,6 +54,9 @@ export interface Inbox {
 const unavailable: Inbox = {
   available: false,
   items: [],
+  asked: [],
+  settle: async () => false,
+  refresh: async () => undefined,
   loading: false,
   offline: false,
   uploads: [],

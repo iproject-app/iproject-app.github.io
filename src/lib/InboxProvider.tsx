@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useAuth0 } from '@auth0/auth0-react';
 import { ApiError, useApi } from './api';
 import { blobToBase64 } from './processReceipt';
+import { reviewsPath, type OpenQuestion } from './reviews';
 import { shrinkImage } from './shrinkImage';
 import {
   InboxContext,
@@ -39,6 +40,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth0();
   const enabled = isAuthenticated || import.meta.env.VITE_E2E === 'true';
   const [items, setItems] = useState<InboxItem[]>([]);
+  const [asked, setAsked] = useState<OpenQuestion[]>([]);
   const [available, setAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
@@ -55,12 +57,15 @@ export function InboxProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     const startedAt = changeCount.current;
     try {
-      const response = await api<{ items?: InboxItem[] }>('/api/inbox');
+      const response = await api<{ items?: InboxItem[]; questions?: OpenQuestion[] }>('/api/inbox');
       // A server without an inbox answers 404, or with the app's own page.
       const list = response?.items;
       setAvailable(Array.isArray(list));
       setOffline(false);
-      if (Array.isArray(list) && startedAt === changeCount.current) setItems(list);
+      if (Array.isArray(list) && startedAt === changeCount.current) {
+        setItems(list);
+        setAsked(Array.isArray(response.questions) ? response.questions : []);
+      }
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) setAvailable(false);
       else setOffline(true);
@@ -279,12 +284,29 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [api, change, notice, refresh]);
 
+  const settle = useCallback(
+    async ({ projectSlug, entryId, by }: OpenQuestion) => {
+      try {
+        await change(() => api(reviewsPath(projectSlug), { method: 'POST', body: { entryId, state: 'settled', by: by.id } }));
+      } catch {
+        setNotice({ kind: 'error' });
+        return false;
+      }
+      setAsked((list) => list.filter((q) => q.entryId !== entryId || q.by.id !== by.id));
+      return true;
+    },
+    [api, change],
+  );
+
   const dismissNotice = useCallback(() => setNotice(null), []);
 
   const value = useMemo<Inbox>(
     () => ({
       available: enabled && available,
       items,
+      asked,
+      settle,
+      refresh,
       loading,
       offline,
       uploads,
@@ -299,7 +321,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       undo,
       dismissNotice,
     }),
-    [enabled, available, items, loading, offline, uploads, notice, add, retryUpload,
+    [enabled, available, items, asked, settle, refresh, loading, offline, uploads, notice, add, retryUpload,
       dismissUpload, edit, retry, save, discard, undo, dismissNotice],
   );
 

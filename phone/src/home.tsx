@@ -3,6 +3,8 @@ import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
 import { movePath, moveRefusal, type Moved } from '../../src/lib/move';
+import { changeBody, inviteBody, isPeople, personPath, type People, type Share } from '../../src/lib/people';
+import { afterChange, reviewsPath, withReview, type Answer, type OpenQuestion, type Review } from '../../src/lib/reviews';
 import { partOfPath } from '../../src/lib/subcontracts';
 import type { Project, ProjectData } from '../../src/lib/types';
 import type { Change } from './entries';
@@ -36,6 +38,10 @@ interface Home {
   open: Record<string, Loaded>;
   offline: boolean;
   inbox: InboxItem[];
+  /** What people ask about entries in the projects that the person owns. */
+  asked: OpenQuestion[];
+  /** Null until they are asked for, `false` when they did not load. */
+  people: People | null | false;
   sending: Sending[];
   told: Told | null;
   refresh: () => Promise<void>;
@@ -59,6 +65,13 @@ interface Home {
   discard: (id: string) => Promise<void>;
   undo: () => Promise<void>;
   tell: (told: Told | null) => void;
+  listPeople: () => Promise<People | false>;
+  /** Answers the address of the link. It cannot be asked for again. */
+  invite: (share: Share) => Promise<string>;
+  changePerson: (id: string, share: Pick<Share, 'role' | 'scope'>) => Promise<void>;
+  /** Ends the access of a person, or cancels a link. False when another owner still shares with them. */
+  stopSharing: (id: string) => Promise<boolean>;
+  review: (slug: string, answer: Answer) => Promise<void>;
 }
 
 const HomeContext = createContext<Home | null>(null);
@@ -90,6 +103,8 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   const [open, setOpen] = useState<Record<string, Loaded>>({});
   const [offline, setOffline] = useState(false);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [asked, setAsked] = useState<OpenQuestion[]>([]);
+  const [people, setPeople] = useState<Home['people']>(null);
   const [sending, setSending] = useState<Sending[]>([]);
   const [told, tell] = useState<Told | null>(null);
 
@@ -177,9 +192,10 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
 
   const listInbox = useCallback(async () => {
     const at = changed.current;
-    const { items } = await ask<{ items: InboxItem[] }>('/api/inbox');
+    const { items, questions } = await ask<{ items: InboxItem[]; questions?: OpenQuestion[] }>('/api/inbox');
     if (at !== changed.current) return;
     setInbox(items);
+    setAsked(questions ?? []);
     for (const item of items) {
       const slug = chosen.current[item.id];
       if (!slug || item.status === 'reading') continue;
@@ -268,7 +284,7 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   const save = useCallback(
     (slug: string, apply: Change) =>
       write(slug, async (from) => {
-        const next = apply(from);
+        const next = afterChange<ProjectData>(from, apply(from));
         const { revision } = await ask<{ revision: number }>(projectPath(slug), next);
         return { ...next, revision };
       }),
@@ -371,6 +387,48 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
       void listInbox().catch(() => undefined);
     },
     [ask, drop, inTurn, listInbox],
+  );
+
+  const listPeople = useCallback(async () => {
+    const found = await ask<unknown>('/api/people').then((answer) => isPeople(answer) && answer, () => false as const);
+    setPeople(found);
+    return found;
+  }, [ask]);
+
+  const invite = useCallback(
+    async (share: Share) => {
+      const { url } = await ask<{ url: string }>('/api/invites', inviteBody(share));
+      void listPeople();
+      return url;
+    },
+    [ask, listPeople],
+  );
+
+  const changePerson = useCallback(
+    async (id: string, share: Pick<Share, 'role' | 'scope'>) => {
+      await ask(personPath(id), changeBody(share));
+      await listPeople();
+    },
+    [ask, listPeople],
+  );
+
+  const stopSharing = useCallback(
+    async (id: string) => {
+      const { stopped } = await ask<{ stopped: boolean }>(personPath(id), { stop: true });
+      await listPeople();
+      return stopped;
+    },
+    [ask, listPeople],
+  );
+
+  const review = useCallback(
+    async (slug: string, answer: Answer) => {
+      const said = await change(() => ask<Review>(reviewsPath(slug), answer));
+      const now = loaded.current[slug];
+      if (now) put(slug, { ...now, reviews: withReview(now.reviews, said) });
+      void listInbox().catch(() => undefined);
+    },
+    [ask, change, listInbox, put],
   );
 
   const waiting = useRef(new Map<string, { file: Picked; project?: string }>());
@@ -497,8 +555,8 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   }, [ask, change, listInbox, reload, told]);
 
   const home = useMemo<Home>(
-    () => ({ token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell }),
-    [token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo],
+    () => ({ token, projects, open, offline, inbox, asked, people, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell, listPeople, invite, changePerson, stopSharing, review }),
+    [token, projects, open, offline, inbox, asked, people, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, listPeople, invite, changePerson, stopSharing, review],
   );
   return <HomeContext.Provider value={home}>{children}</HomeContext.Provider>;
 }

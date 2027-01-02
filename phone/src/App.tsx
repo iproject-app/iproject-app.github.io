@@ -5,12 +5,14 @@ import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddCard, Camera, pickFiles, pickPhotos, ShareCard, type Way } from './adding';
+import { changeable, mayChange, roleIn } from '../../src/lib/people';
 import { partsOf } from '../../src/lib/subcontracts';
 import { Act, Say } from './bits';
 import { isPdf, keepCopy, type Picked } from './files';
 import { HomeProvider, useHome } from './home';
 import { Foot, InboxList, ProjectPage, Projects, Search } from './lists';
 import { font, LookContext, looks, SIDE, useLook, type LookName } from './look';
+import { PeopleCard } from './people';
 import { NewProjectCard } from './projects';
 import { SIGNS_IN } from './server';
 import { SheetFor, titleOf, TypeIn } from './sheets';
@@ -79,7 +81,7 @@ function Door({ onIn }: { onIn: () => void }) {
 function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: LookName) => void; onSignOut: () => void }) {
   const look = useLook();
   const inset = useSafeAreaInsets();
-  const { inbox, sending, open, projects, send, told, tell, undo } = useHome();
+  const { inbox, asked, sending, open, projects, send, told, tell, undo } = useHome();
   const of = useWho();
   const [tab, setTab] = useState<'projects' | 'inbox'>('projects');
   const [slug, goTo] = useState<string | null>(null);
@@ -90,7 +92,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
   }, []);
   const [searching, setSearching] = useState(false);
   const [sheets, setSheets] = useState<Shown[]>([]);
-  const [over, setOver] = useState<'add' | 'camera' | 'type' | 'new' | 'part' | 'you' | null>(null);
+  const [over, setOver] = useState<'add' | 'camera' | 'type' | 'new' | 'part' | 'you' | 'people' | null>(null);
   const shared = useShared();
 
   const top = sheets.at(-1);
@@ -110,7 +112,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
   const here = top && top.kind !== 'inbox' ? top.slug : tab === 'projects' ? slug : null;
   // With subcontracts, which of them it is for is a question.
   const split = (!top || top.kind === 'project') && !own && here !== null && partsOf(projects ?? [], here).length > 0;
-  const project = split ? null : here;
+  const project = split || !mayChange(roleIn(projects, here)) ? null : here;
   const pick = async (way: Way) => {
     if (way === 'camera' || way === 'type') return setOver(way);
     try {
@@ -134,6 +136,10 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
       tell({ text: 'The files did not open. Share them again' });
     }
   };
+  const known = projects ?? [];
+  const shares = known.some((p) => (p.role ?? 'owner') === 'owner');
+  // Somebody who only reviews has nothing to add a receipt to.
+  const adds = !known.length || changeable(known).length > 0;
   const covered = Boolean(top || over || shared.files.length);
 
   // A project that was deleted, here or somewhere else, closes.
@@ -168,13 +174,13 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
         )}
         <Foot
           at={tab}
-          waiting={inbox.length + sending.length}
+          waiting={inbox.length + sending.length + asked.length}
           onProjects={() => {
             if (tab === 'projects') setSlug(null);
             setTab('projects');
           }}
           onInbox={() => setTab('inbox')}
-          onAdd={() => setOver('add')}
+          onAdd={adds ? () => setOver('add') : undefined}
         />
       </View>
       {searching ? (
@@ -205,7 +211,8 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
       </Covered.Provider>
       <Covered.Provider value={shared.files.length > 0}>
       {over === 'add' ? <AddCard onPick={(way) => void pick(way)} onClose={() => setOver(null)} /> : null}
-      {over === 'you' ? <YouCard of={of} now={now} onLook={onLook} onSignOut={onSignOut} onClose={() => setOver(null)} /> : null}
+      {over === 'you' ? <YouCard of={of} now={now} onLook={onLook} onPeople={shares ? () => setOver('people') : undefined} onSignOut={onSignOut} onClose={() => setOver(null)} /> : null}
+      {over === 'people' ? <PeopleCard onClose={() => setOver(null)} /> : null}
       {over === 'new' || over === 'part' ? (
         <NewProjectCard
           partOf={over === 'part' && slug ? slug : undefined}

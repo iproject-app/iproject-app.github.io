@@ -246,7 +246,7 @@ export function Field({ label, ...input }: { label: string } & TextInputProps) {
         accessibilityLabel={label}
         placeholderTextColor={look.soft}
         keyboardAppearance={look.dark ? 'dark' : 'light'}
-        style={[s.input, { borderColor: look.soft, color: look.text }]}
+        style={[s.input, input.multiline && s.tall, { borderColor: look.soft, color: look.text }]}
         {...input}
       />
     </View>
@@ -301,6 +301,7 @@ const s = StyleSheet.create({
   linesValue: { fontFamily: font.bold, fontSize: 17, fontVariant: ['tabular-nums'] },
   field: { paddingTop: 12 },
   fieldLabel: { fontFamily: font.bold, fontSize: 15 },
+  tall: { height: 130, paddingTop: 12, paddingBottom: 12, textAlignVertical: 'top' },
   input: { height: 52, marginTop: 5, borderRadius: 14, borderWidth: 1.5, paddingHorizontal: 14, fontFamily: font.bold, fontSize: 19 },
   empty: { fontFamily: font.read, fontSize: 19, lineHeight: 27, textAlign: 'center', paddingVertical: 60, paddingHorizontal: 40 },
 });

@@ -10,7 +10,8 @@ interface Props {
   parts: Project[];
   /** The project itself, for what is not in a subcontract. */
   itself: ProjectData | null;
-  onNew: () => void;
+  /** Without it, the person cannot add one. */
+  onNew?: () => void;
 }
 
 /** What a project and its subcontracts add up to, and each of them. */
@@ -54,13 +55,13 @@ export function Subcontracts({ project, parts, itself, onNew }: Props) {
           </li>
         )}
       </ul>
-      <button
+      {onNew && <button
         type="button"
         onClick={onNew}
         className="inline-flex h-10 w-fit items-center justify-center rounded-lg bg-brand-600 px-4 text-sm font-medium text-white shadow-sm transition hover:bg-brand-700"
       >
         {t('parts.new')}
-      </button>
+      </button>}
     </section>
   );
 }

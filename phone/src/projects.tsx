@@ -1,11 +1,13 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { canBePart, canHold, fullName, grouped, parentOf, partsOf, shortName } from '../../src/lib/subcontracts';
+import { changeable } from '../../src/lib/people';
 import type { Project } from '../../src/lib/types';
 import { contractOf } from './entries';
 import { Act, Field, Icon, Say } from './bits';
 import { useHome, type Loaded } from './home';
 import { font, SIDE, useLook } from './look';
+import { GAIN_UNKNOWN, gainText, PutInCard } from './people';
 import { ServerError } from './server';
 import { Card, Covered } from './Sheet';
 import { count, plain } from './words';
@@ -105,7 +107,7 @@ export function ProjectListCard({ now, first, among, onPick, onClose }: Choice &
   const [find, setFind] = useState('');
   const picked = useRef(false);
   const known = projects ?? [];
-  const all = among ?? grouped(known).flatMap(({ project, parts }) => [project, ...parts]).filter((p) => p.role !== 'reviewer');
+  const all = among ?? changeable(grouped(known).flatMap(({ project, parts }) => [project, ...parts]));
   const many = all.length > MANY;
   const found = all.filter((p) => plain(fullName(p, known)).includes(plain(find)));
   const none = Boolean(find.trim()) && !found.length;
@@ -232,20 +234,30 @@ export function PartOfCard({ slug, onClose }: { slug: string; onClose: () => voi
   const { projects, setPartOf, tell } = useHome();
   const all = projects ?? [];
   const now = parentOf(all, slug)?.slug ?? '';
+  const [into, setInto] = useState<Project | null>(null);
+  const asks = useRef(false);
+  const project = all.find((p) => p.slug === slug);
   const pick = (to: string) => {
     if (to === now) return;
-    void setPartOf(slug, to || null).then(
-      () => tell({ text: to ? 'It is a subcontract now' : 'It is a project by itself now' }),
+    const parent = all.find((p) => p.slug === to);
+    if (parent) {
+      asks.current = true;
+      return setInto(parent);
+    }
+    void setPartOf(slug, null).then(
+      () => tell({ text: 'It is a project by itself now' }),
       () => tell({ text: 'That did not work. Try again' }),
     );
   };
-  return <ProjectListCard now={now} first={{ id: '', label: 'Nothing' }} among={canHold(all, slug)} onPick={pick} onClose={onClose} />;
+  if (into && project) return <PutInCard project={project} to={into} onClose={onClose} />;
+  return <ProjectListCard now={now} first={{ id: '', label: 'Nothing' }} among={canHold(all, slug)} onPick={pick} onClose={() => { if (!asks.current) onClose(); }} />;
 }
 
 /** Puts projects in this one, and takes them out. */
 export function PartsCard({ project, onClose }: { project: Loaded; onClose: () => void }) {
   const look = useLook();
-  const { projects, setPartOf } = useHome();
+  const { projects, setPartOf, people, listPeople } = useHome();
+  useEffect(() => void listPeople(), [listPeople]);
   const all = useMemo(() => projects ?? [], [projects]);
   const offered = canBePart(all, project.slug);
   const inside = partsOf(all, project.slug).map((p) => p.slug);
@@ -253,6 +265,8 @@ export function PartsCard({ project, onClose }: { project: Loaded; onClose: () =
     // The first time, the ones that have the name of this project are picked.
     inside.length ? inside : offered.filter((p) => shortName(p.name, project.name) !== p.name).map((p) => p.slug),
   );
+  const into = chosen.filter((one) => !inside.includes(one)).map((one): [string, string] => [one, project.slug]);
+  const gain = people === false ? (into.length ? GAIN_UNKNOWN : '') : gainText(people, into);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   return (
@@ -294,8 +308,9 @@ export function PartsCard({ project, onClose }: { project: Loaded; onClose: () =
               })}
             </ScrollView>
             <View style={s.in}>
+              {gain ? <View accessibilityLiveRegion="polite"><Say>{gain}</Say></View> : null}
               {problem ? <View accessibilityLiveRegion="polite"><Say ask>{problem}</Say></View> : null}
-              <View style={s.line}><Act main busy={busy} off={!offered.length} label="Save" onPress={() => void save()} /></View>
+              <View style={s.line}><Act main busy={busy} off={!offered.length || (gain === null && into.length > 0)} label="Save" onPress={() => void save()} /></View>
             </View>
           </View>
         );

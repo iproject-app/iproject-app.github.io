@@ -3,9 +3,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { requiresReload, saveErrorKind } from '../lib/saveErrors';
 import { useProjectData } from '../lib/projectData';
-import { ApiError } from '../lib/api';
+import { ApiError, useApi } from '../lib/api';
+import { useInbox } from '../lib/inbox';
+import { reviewsPath, type Review } from '../lib/reviews';
 import { moveRefusal } from '../lib/move';
 import { useCreateProject, useDeleteProject, useMoveEntry, useRenameProject, useSetPartOf } from '../lib/projectAdmin';
+import { mayChange, roleIn } from '../lib/people';
 import { useProjects } from '../lib/projects';
 import { knowsParts, parentOf, partsOf, shortName } from '../lib/subcontracts';
 import { totalOutstanding } from '../lib/bills';
@@ -56,8 +59,10 @@ export function ProjectView() {
   const { loginWithRedirect } = useAuth0();
   const {
     data, loading, error, saving, saveError, save, refetch,
-    getRevision, setRevision, assertWritable, recordFailure, evict,
+    getRevision, setRevision, assertWritable, recordFailure, reviewed, evict,
   } = useProjectData(slug);
+  const api = useApi();
+  const { refresh: refreshInbox } = useInbox();
   const renameProject = useRenameProject();
   const deleteProject = useDeleteProject();
   const createProject = useCreateProject();
@@ -68,6 +73,7 @@ export function ProjectView() {
   const [newPart, setNewPart] = useState(false);
   const known = projects ?? [];
   const project = known.find((p) => p.slug === slug);
+  const role = roleIn(projects, slug);
   const parts = slug ? partsOf(known, slug) : [];
   const parent = slug ? parentOf(known, slug) : undefined;
   // A project with subcontracts shows those. Its own entries have an address too.
@@ -133,7 +139,7 @@ export function ProjectView() {
         >
           {up ? `← ${up.name}` : t('project.backToList')}
         </Link>
-        {data && (
+        {data && !listing && mayChange(role) && (
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -161,7 +167,7 @@ export function ProjectView() {
 
       {split && (
         <>
-          <Subcontracts project={split} parts={parts} itself={data} onNew={() => setNewPart(true)} />
+          <Subcontracts project={split} parts={parts} itself={data} onNew={role === 'owner' ? () => setNewPart(true) : undefined} />
           <CreateProjectModal
             open={newPart}
             partOf={split.slug}
@@ -186,7 +192,7 @@ export function ProjectView() {
         </section>
       )}
 
-      {shown && (
+      {shown && mayChange(role) && (
         <section className="mt-6">
           <AddExpenseForm data={data} saving={saving} onAdd={saveWithFeedback} />
         </section>
@@ -256,6 +262,14 @@ export function ProjectView() {
           saving={saving}
           onSave={saveWithFeedback}
           onClose={() => setEditing(null)}
+          readOnly={!mayChange(role)}
+          review={data.reviews && !listing ? {
+            asked: role !== 'owner',
+            onAnswer: async (answer) => {
+              reviewed(await api<Review>(reviewsPath(data.slug), { method: 'POST', body: answer }));
+              void refreshInbox();
+            },
+          } : undefined}
           move={{
             create: async (name) => (await createProject(name)).slug,
             run: async (id, to) => {
@@ -281,7 +295,7 @@ export function ProjectView() {
           data={data}
           saving={saving}
           onSave={saveWithFeedback}
-          onRename={async (name, next) => {
+          onRename={role !== 'owner' ? undefined : async (name, next) => {
             if (!data) return;
             try {
               assertWritable();
@@ -295,7 +309,7 @@ export function ProjectView() {
               throw error; // Settings must not continue to its data POST.
             }
           }}
-          onDelete={async () => {
+          onDelete={role !== 'owner' ? undefined : async () => {
             if (!data) return;
             await deleteProject(data.slug);
             evict();
