@@ -1,22 +1,34 @@
 # Subcontracts on the phone and the site
 
 ```
-Projects              [New] (o) (AB)     < Projects
-                                         Beach house            [Details]
-Beach house              R$ 84.200
-9 subcontracts   R$ 12.000 not paid      Paid          R$ 84.200
---------------------------------------   Labor         R$ 51.000
-Lisbon trip               R$ 3.150       Materials     R$ 30.400
-11 entries                               Other          R$ 2.800
---------------------------------------   Bills not paid     R$ 0
-                                         Left on contracts  R$ 12.000
-                                         ------------------------------
-                                         Electrical         R$ 11.000
-                                         10 entries
-                                         Flooring           R$ 48.500
-                                         51 entries   R$ 12.000 not paid
-                                         ...
-                                         + New subcontract
+Projects                    [New] (o) (AB)
+------------------------------------------
+Beach house                      R$ 84.200
+Labor 51.000   Materials 30.400
+R$ 12.000 outstanding
+------------------------------------------
+Lisbon trip                       R$ 3.150
+Last paid May 22
+------------------------------------------
+
+< Projects
+Beach house                      [Details]
+Paid          Labor         Materials
+R$ 84.200     R$ 51.000     R$ 30.400
+Outstanding   R$ 12.000
+------------------------------------------
+Electrical                       R$ 11.000
+Labor 9.800   Materials 900
+Contract paid in full
+------------------------------------------
+Flooring                         R$ 48.500
+Labor 36.000   Materials 12.100
+R$ 12.000 outstanding
+------------------------------------------
+Front wall                            R$ 0
+Nothing yet
+------------------------------------------
++ New subcontract
 ```
 
 The list of projects has no total of everything. Each project has the total of itself and its
@@ -58,6 +70,18 @@ flowchart LR
 - Paid leaves out bills. Their payments count.
 - "Left on contracts" is the agreed price less the labor paid, for each subcontract that has a price.
   It is never below zero.
+- The lines under a name:
+
+| The project has | It shows |
+|---|---|
+| labor or materials | the two amounts, each only when it is above zero |
+| neither of them, and a payment | the date of the last payment |
+| no payment | "Nothing yet" |
+| something outstanding | the amount, in the color for what needs attention |
+| a contract and nothing outstanding | "Contract paid in full" |
+
+- Outstanding is the bills that are not paid and what is left on contracts. A tap on it opens the two
+  amounts.
 - A total waits until every subcontract is loaded.
 - Dollars count at the rate of their receipt.
 - A name that starts with the name of the project is shown without it inside the project:
