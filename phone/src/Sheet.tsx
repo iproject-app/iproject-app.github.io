@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, Easing, KeyboardAvoidingView, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AccessibilityInfo, Animated, Easing, Keyboard, KeyboardAvoidingView, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Back, Round } from './bits';
 import { font, SIDE, useLook } from './look';
@@ -11,6 +11,25 @@ const CLOSE_AFTER = 110;
 const FAST = 0.9;
 const ease = Easing.bezier(0.2, 0.8, 0.2, 1);
 
+/** How much of the screen the keyboard covers. */
+function useKeyboard(): number {
+  const [high, setHigh] = useState(() => Keyboard.metrics()?.height ?? 0);
+  // A field that takes the focus by itself opens the keyboard at once, and a
+  // normal effect would start to listen after that. The change of height is not
+  // animated: together with the card coming up, that leaves the card off screen.
+  useLayoutEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', (event) => setHigh(event.endCoordinates.height));
+    const up = Keyboard.addListener('keyboardWillShow', (event) => setHigh(event.endCoordinates.height));
+    const down = Keyboard.addListener('keyboardWillHide', () => setHigh(0));
+    return () => {
+      shown.remove();
+      up.remove();
+      down.remove();
+    };
+  }, []);
+  return high;
+}
+
 /** What comes up from the bottom. A tall one leaves a strip of the list
  *  visible; another one is as high as what is in it. */
 export function Rising({ label, tall, onClose, head, children }: { label: string; tall?: boolean; onClose: () => void; head: (close: () => void) => ReactNode; children: ReactNode | ((close: () => void) => ReactNode) }) {
@@ -18,6 +37,7 @@ export function Rising({ label, tall, onClose, head, children }: { label: string
   const inset = useSafeAreaInsets();
   const covered = useContext(Covered);
   const { height } = useWindowDimensions();
+  const keyboard = useKeyboard();
   const y = useRef(new Animated.Value(height)).current;
   const still = useRef(false);
   const closing = useRef(false);
@@ -68,7 +88,7 @@ export function Rising({ label, tall, onClose, head, children }: { label: string
       </Animated.View>
       <Animated.View
         accessibilityLabel={label}
-        style={[s.card, { backgroundColor: look.sheet, borderTopColor: look.edge, transform: [{ translateY: y }] }, tall ? { top: inset.top + 6 } : { paddingBottom: inset.bottom + 10 }]}
+        style={[s.card, { backgroundColor: look.sheet, borderTopColor: look.edge, transform: [{ translateY: y }] }, tall ? { top: inset.top + 6 } : { maxHeight: height - inset.top - 6, paddingBottom: (keyboard || inset.bottom) + 10 }]}
       >
         <View {...drag.panHandlers}>{head(close)}</View>
         {typeof children === 'function' ? children(close) : children}
@@ -86,7 +106,7 @@ interface SheetProps {
   top?: ReactNode;
   back?: { to: string; onPress: () => void };
   onClose: () => void;
-  actions: ReactNode;
+  actions?: ReactNode;
   children: ReactNode;
   /** One level deeper, over the sheet. */
   page?: ReactNode;
@@ -122,8 +142,8 @@ export function Sheet({ title, why, money, top, back, onClose, actions, children
           </View>
         )}
       >
-        <ScrollView style={s.grow} contentContainerStyle={s.scroll}>{children}</ScrollView>
-        <View style={[s.bar, { borderTopColor: look.rule, paddingBottom: inset.bottom || 16 }]}>{actions}</View>
+        <ScrollView style={s.grow} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>{children}</ScrollView>
+        {actions ? <View style={[s.bar, { borderTopColor: look.rule, paddingBottom: inset.bottom || 16 }]}>{actions}</View> : null}
       </Rising>
       </Covered.Provider>
       {page}
@@ -151,7 +171,7 @@ export function Card({ title, onClose, children }: { title: string; onClose: () 
 }
 
 /** A full page that comes in from the right, over a sheet. */
-export function Page({ title, back, children, bar }: { title: string; back: { to: string; onPress: () => void }; children: ReactNode; bar?: ReactNode }) {
+export function Page({ title, back, children, bar, note }: { title: string; back: { to: string; onPress: () => void }; children: ReactNode; bar?: ReactNode; /** Stays in view above the bar. */ note?: ReactNode }) {
   const look = useLook();
   const inset = useSafeAreaInsets();
   const covered = useContext(Covered);
@@ -181,7 +201,8 @@ export function Page({ title, back, children, bar }: { title: string; back: { to
       </View>
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-Math.max(inset.bottom - 12, 0)} style={s.grow}>
         {children}
-        {bar ? <View style={[s.bar, { borderTopColor: look.rule, paddingBottom: inset.bottom || 16 }]}>{bar}</View> : null}
+        {note ? <View accessibilityLiveRegion="polite" style={[s.pageNote, { borderTopColor: look.rule }]}>{note}</View> : null}
+        {bar ? <View style={[s.bar, note ? s.noLine : null, { borderTopColor: look.rule, paddingBottom: inset.bottom || 16 }]}>{bar}</View> : null}
       </KeyboardAvoidingView>
     </Animated.View>
   );
@@ -198,6 +219,8 @@ const s = StyleSheet.create({
   money: { fontFamily: font.medium, fontSize: 17, paddingHorizontal: SIDE, paddingTop: 7 },
   amount: { fontFamily: font.bold, fontSize: 22, fontVariant: ['tabular-nums'] },
   scroll: { paddingBottom: 24 },
+  pageNote: { paddingHorizontal: 22, borderTopWidth: 1 },
+  noLine: { borderTopWidth: 0 },
   bar: { flexDirection: 'row', gap: 10, paddingTop: 12, paddingHorizontal: 20, borderTopWidth: 1 },
   pageHead: { paddingHorizontal: SIDE, paddingBottom: 8 },
 });

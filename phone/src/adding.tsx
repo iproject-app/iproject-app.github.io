@@ -4,10 +4,10 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Act, Chips, Icon, Say } from './bits';
+import { Act, Icon, Say } from './bits';
 import { isPdf, type Picked } from './files';
-import { useHome } from './home';
 import { font, SIDE, useLook } from './look';
+import { ProjectField } from './projects';
 import { Card } from './Sheet';
 import { count } from './words';
 
@@ -60,14 +60,13 @@ export function AddCard({ onPick, onClose }: { onPick: (way: Way) => void; onClo
 
 /** Receipts that came from the Share button of another app. */
 export function ShareCard({ files, onDone, onClose }: { files: Picked[]; onDone: (project?: string) => void; onClose: () => void }) {
-  const { projects } = useHome();
   const [to, setTo] = useState('');
   return (
     <Card title={`Add ${count(files.length, 'receipt')}`} onClose={onClose}>
       {() => (
         <View style={s.share}>
           <Say>{files.length === 1 ? 'Which project is it for?' : 'Which project are they for?'}</Say>
-          <Chips of={[{ id: '', label: 'Work it out' }, ...(projects ?? []).map(({ slug, name }) => ({ id: slug, label: name }))]} now={to} onPick={setTo} />
+          <ProjectField now={to} first={{ id: '', label: 'Work it out' }} onPick={setTo} />
           <View style={s.line}><Act main label="Add to inbox" onPress={() => onDone(to || undefined)} /></View>
         </View>
       )}

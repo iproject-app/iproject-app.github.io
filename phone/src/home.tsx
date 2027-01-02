@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
+import { movePath, moveRefusal, type Moved } from '../../src/lib/move';
+import { partOfPath } from '../../src/lib/subcontracts';
 import type { Project, ProjectData } from '../../src/lib/types';
 import type { Change } from './entries';
 import { readForSending, within, type Picked } from './files';
@@ -40,6 +42,14 @@ interface Home {
   load: (slug: string) => Promise<void>;
   loadAll: () => Promise<void>;
   save: (slug: string, change: Change) => Promise<void>;
+  /** `onMoved` runs when the entry is in `to`, with whether `to` is loaded. */
+  moveEntry: (slug: string, id: string, to: string, onMoved: (loaded: boolean) => void) => Promise<void>;
+  /** Answers the slug of the new project. */
+  /** `partOf` makes it a subcontract. */
+  createProject: (name: string, partOf?: string) => Promise<string>;
+  setPartOf: (slug: string, to: string | null) => Promise<void>;
+  renameProject: (slug: string, name: string) => Promise<void>;
+  deleteProject: (slug: string) => Promise<void>;
   send: (files: Picked[], project?: string) => void;
   sendAgain: (key: string) => void;
   forget: (key: string) => void;
@@ -104,8 +114,18 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
     setOpen(loaded.current);
   }, []);
 
+  const drop = useCallback((slug: string) => {
+    const rest = { ...loaded.current };
+    delete rest[slug];
+    loaded.current = rest;
+    setOpen(rest);
+    setProjects((list) => list?.filter((p) => p.slug !== slug) ?? null);
+  }, []);
+
   const listProjects = useCallback(async () => {
-    setProjects((await ask<{ projects: Project[] }>('/api/projects')).projects);
+    const { projects: all } = await ask<{ projects: Project[] }>('/api/projects');
+    setProjects(all);
+    return all;
   }, [ask]);
 
   // A save and a load of one project never overlap.
@@ -117,8 +137,17 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   }, []);
 
   const load = useCallback(
-    (slug: string) => inTurn(slug, async () => put(slug, await ask<Loaded>(projectPath(slug)))),
-    [ask, inTurn, put],
+    (slug: string) =>
+      inTurn(slug, async () => {
+        try {
+          put(slug, await ask<Loaded>(projectPath(slug)));
+        } catch (error) {
+          // Deleted, or not shared any more.
+          if (!(error instanceof ServerError) || (error.status !== 404 && error.status !== 403)) throw error;
+          drop(slug);
+        }
+      }),
+    [ask, drop, inTurn, put],
   );
 
   // Changes to the inbox run one after another. A list asked for before a
@@ -218,27 +247,130 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
     if (answers.some((answer) => answer.status === 'rejected')) setOffline(true);
   }, [load, projects]);
 
-  const save = useCallback(
-    (slug: string, apply: Change) =>
+  const write = useCallback(
+    (slug: string, send: (from: Loaded) => Promise<Loaded>) =>
       inTurn(slug, async () => {
-        const send = async (from: Loaded) => {
-          const next = apply(from);
-          const { revision } = await ask<{ revision: number }>(projectPath(slug), next);
-          put(slug, { ...next, revision });
-        };
         const now = loaded.current[slug];
         try {
-          await send(now ?? (await ask<Loaded>(projectPath(slug))));
+          put(slug, await send(now ?? (await ask<Loaded>(projectPath(slug)))));
         } catch (error) {
           if (!(error instanceof ServerError) || (error.status !== 409 && error.status !== 428)) throw error;
           // Somebody saved first. The change goes on top of what they saved.
           const fresh = await ask<Loaded>(projectPath(slug));
           put(slug, fresh);
-          await send(fresh);
+          put(slug, await send(fresh));
         }
         void listProjects().catch(() => undefined);
       }),
     [ask, inTurn, listProjects, put],
+  );
+
+  const save = useCallback(
+    (slug: string, apply: Change) =>
+      write(slug, async (from) => {
+        const next = apply(from);
+        const { revision } = await ask<{ revision: number }>(projectPath(slug), next);
+        return { ...next, revision };
+      }),
+    [ask, write],
+  );
+
+  const moveEntry = useCallback(
+    async (slug: string, id: string, to: string, onMoved: (loaded: boolean) => void) => {
+      const send = async (from: Loaded) => {
+        const body = { to, revision: from.revision };
+        try {
+          return await ask<Moved>(movePath(slug, id), body);
+        } catch (error) {
+          if (error instanceof ServerError || error instanceof SignedOut) throw error;
+          // The answer was lost. The server moves an entry once.
+          return ask<Moved>(movePath(slug, id), body);
+        }
+      };
+      const { from, answer } = await inTurn(slug, async () => {
+        const now = loaded.current[slug] ?? (await ask<Loaded>(projectPath(slug)));
+        try {
+          return { from: now, answer: await send(now) };
+        } catch (error) {
+          if (!(error instanceof ServerError) || moveRefusal(error.status, error.body) !== 'stale') throw error;
+          const fresh = await ask<Loaded>(projectPath(slug));
+          put(slug, fresh);
+          return { from: fresh, answer: await send(fresh) };
+        }
+      });
+      await load(to).catch(() => setOffline(true));
+      onMoved(Boolean(loaded.current[to]?.expenses.some((e) => e.id === id)));
+      const left = loaded.current[slug];
+      if (left) {
+        const gone = new Set([id, ...answer.moved]);
+        // The new revision belongs to these entries only when nothing else changed.
+        const known = left.revision === from.revision && answer.moved.includes(id);
+        put(slug, { ...left, expenses: left.expenses.filter((e) => !gone.has(e.id)), revision: known ? answer.revision : left.revision });
+      }
+      void listProjects().catch(() => undefined);
+    },
+    [ask, inTurn, listProjects, load, put],
+  );
+
+  const createProject = useCallback(
+    async (name: string, partOf?: string) => {
+      const before = new Set((await listProjects()).map((p) => p.slug));
+      let slug: string;
+      try {
+        ({ slug } = await ask<{ slug: string }>('/api/projects', { name, partOf }));
+      } catch (error) {
+        if (error instanceof ServerError || error instanceof SignedOut) throw error;
+        // The answer can be lost after the project was made. A second one with
+        // the same name must not follow.
+        const made = (await listProjects()).find((p) => p.name === name && !before.has(p.slug));
+        if (!made) throw error;
+        ({ slug } = made);
+      }
+      await Promise.allSettled([listProjects(), load(slug)]);
+      return slug;
+    },
+    [ask, listProjects, load],
+  );
+
+  const setPartOf = useCallback(
+    async (slug: string, to: string | null) => {
+      const send = () => ask(partOfPath(slug), { to });
+      await send().catch((error: unknown) => {
+        if (error instanceof ServerError || error instanceof SignedOut) throw error;
+        // The answer was lost. The same request again changes nothing.
+        return send();
+      });
+      setProjects((list) => list?.map((p) => (p.slug === slug ? { ...p, partOf: to } : p)) ?? null);
+    },
+    [ask],
+  );
+
+  const renameProject = useCallback(
+    (slug: string, name: string) =>
+      write(slug, async (from) => {
+        const kept = await ask<{ name: string; revision: number }>(`/api/projects/${slug}/rename`, { name, revision: from.revision });
+        return { ...from, name: kept.name, revision: kept.revision };
+      }),
+    [ask, write],
+  );
+
+  const deleteProject = useCallback(
+    async (slug: string) => {
+      const name = loaded.current[slug]?.name ?? 'The project';
+      await inTurn(slug, async () => {
+        try {
+          await ask(`/api/projects/${slug}/delete`, {});
+        } catch (error) {
+          // Gone already is what was asked for.
+          if (!(error instanceof ServerError) || error.status !== 404) throw error;
+        }
+        drop(slug);
+      });
+      tell({ text: `Deleted ${name}` });
+      // A receipt in the inbox can have pointed to it.
+      void listInbox().catch(() => undefined);
+    },
+    [ask, drop, inTurn, listInbox],
   );
 
   const waiting = useRef(new Map<string, { file: Picked; project?: string }>());
@@ -365,8 +497,8 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   }, [ask, change, listInbox, reload, told]);
 
   const home = useMemo<Home>(
-    () => ({ token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell }),
-    [token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, send, sendAgain, forget, settle, readAgain, keep, discard, undo],
+    () => ({ token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell }),
+    [token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, setPartOf, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo],
   );
   return <HomeContext.Provider value={home}>{children}</HomeContext.Provider>;
 }

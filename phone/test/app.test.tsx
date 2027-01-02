@@ -3,11 +3,16 @@ import type { InboxItem } from '../../src/lib/inboxItem';
 import type { ProjectData } from '../../src/lib/types';
 
 const mockShared = { now: [] as object[], clear: jest.fn() };
+const mockKept = new Map<string, string>();
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: async (key: string) => mockKept.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => void mockKept.set(key, value),
+}));
 jest.mock('expo-sharing', () => ({
   shareAsync: jest.fn(),
   useIncomingShare: () => ({ resolvedSharedPayloads: mockShared.now, clearSharedPayloads: mockShared.clear, isResolving: false, refreshSharePayloads: jest.fn() }),
 }));
-jest.mock('../src/signin', () => ({ recall: async () => true, accessToken: async () => 'token', signIn: jest.fn(), signOut: jest.fn(), SignedOut: class extends Error {} }));
+jest.mock('../src/signin', () => ({ recall: async () => true, accessToken: async () => 'token', signIn: jest.fn(), signOut: jest.fn(async () => undefined), who: async () => ({ name: 'Ana Prado', email: 'ana@example.com' }), SignedOut: class extends Error {} }));
 jest.mock('../src/files', () => ({ ...jest.requireActual('../src/files'), readForSending: async () => 'QUJD', keepCopy: async (file: object) => file }));
 jest.mock('react-native-webview', () => ({ WebView: () => null }));
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
@@ -17,12 +22,14 @@ import { App } from '../src/App';
 
 configure({ asyncUtilTimeout: 8000 });
 
-type Saved = ProjectData & { revision: number };
+type Saved = ProjectData & { revision: number; partOf?: string | null };
 let projects: Record<string, Saved>;
 let inbox: InboxItem[];
 let calls: { path: string; body: unknown }[];
 /** Runs before an answer, to play somebody else. */
 let meanwhile: ((path: string, body: unknown) => number | void) | null;
+/** What a refusal says. */
+let refusal: object;
 
 const entry = { id: 'm7', date: '2026-12-11', category: 'Labor', payer: 'Ana Duarte', payee: 'Marcos Pereira', description: 'Weekly payment', amount: 4000, currency: 'BRL', kind: 'expense' as const };
 const waiting = (id: string, more: Partial<InboxItem> = {}): InboxItem => ({
@@ -31,9 +38,45 @@ const waiting = (id: string, more: Partial<InboxItem> = {}): InboxItem => ({
   ...more,
 });
 
+function make(name: string) {
+  const slug = name.toLowerCase().replace(/\W+/g, '-');
+  projects[slug] = { slug, name, currency: 'BRL', customCategories: [], contacts: [], expenses: [], revision: 1 };
+  return { slug, name };
+}
+
 function answer(path: string, body: never): object {
-  if (path === '/api/projects') return { projects: Object.values(projects).map((p) => ({ slug: p.slug, name: p.name, expenseCount: p.expenses.length, total: 0 })) };
-  const slug = /project=(\w+)/.exec(path)?.[1];
+  if (path === '/api/projects' && body) {
+    const { name, partOf } = body as { name: string; partOf?: string };
+    const made = make(name);
+    if (partOf) projects[made.slug].partOf = partOf;
+    return made;
+  }
+  if (path === '/api/projects') return { projects: Object.values(projects).map((p) => ({ slug: p.slug, name: p.name, expenseCount: p.expenses.length, total: 0, role: 'owner', ...('partOf' in p ? { partOf: p.partOf } : {}) })) };
+  const [, one, action_] = /projects\/([\w-]+)\/([\w-]+)/.exec(path) ?? [];
+  if (action_ === 'rename') {
+    projects[one] = { ...projects[one], name: (body as { name: string }).name, revision: projects[one].revision + 1 };
+    return { slug: one, name: projects[one].name, revision: projects[one].revision };
+  }
+  if (action_ === 'part-of') {
+    const { to } = body as { to: string | null };
+    projects[one] = { ...projects[one], partOf: to };
+    return { ok: true, partOf: to };
+  }
+  if (action_ === 'delete') {
+    delete projects[one];
+    return { slug: one };
+  }
+  if (action_ === 'entries') {
+    const [, id] = /entries\/(\w+)\/move$/.exec(path) ?? [];
+    const { to } = body as { to: string };
+    const goes = projects[one].expenses.filter((e) => e.id === id || e.linkedTo === id);
+    if (goes.length) {
+      projects[one] = { ...projects[one], expenses: projects[one].expenses.filter((e) => !goes.includes(e)), revision: projects[one].revision + 1 };
+      projects[to] = { ...projects[to], expenses: [...projects[to].expenses, ...goes], revision: projects[to].revision + 1 };
+    }
+    return { ok: true, to, moved: goes.map((e) => e.id), revision: projects[one].revision, toRevision: projects[to].revision };
+  }
+  const slug = /project=([\w-]+)/.exec(path)?.[1];
   if (slug && body) {
     projects[slug] = { ...(body as Saved), revision: projects[slug].revision + 1 };
     return { revision: projects[slug].revision };
@@ -61,7 +104,9 @@ beforeEach(() => {
   projects = { flooring: { slug: 'flooring', name: 'Flooring', currency: 'BRL', customCategories: [], contacts: [], plannedLabor: 48000, expenses: [entry], revision: 1 } };
   inbox = [];
   calls = [];
+  mockKept.clear();
   meanwhile = null;
+  refusal = {};
   mockShared.now = [];
   mockShared.clear.mockReset().mockImplementation(() => (mockShared.now = []));
   global.fetch = jest.fn(async (url: string, init: { body?: string; headers: Record<string, string> }) => {
@@ -70,13 +115,18 @@ beforeEach(() => {
     expect(init.headers.Authorization).toBe('Bearer token');
     calls.push({ path, body });
     const status = meanwhile?.(path, body) ?? 200;
-    return { ok: status === 200, status, json: async () => (status === 200 ? answer(path, body as never) : {}) };
+    return { ok: status === 200, status, json: async () => (status === 200 ? answer(path, body as never) : refusal) };
   }) as never;
 });
 
 const press = async (name: string | RegExp) => {
   const found = await screen.findAllByRole('button', { name });
   await fireEvent.press(found[found.length - 1]);
+};
+/** Opens the list of projects and picks one. */
+const pick = async (name: string) => {
+  await press(/^Project, /);
+  await press(name);
 };
 const posts = (part: string) => calls.filter((c) => c.path.includes(part) && c.body !== undefined);
 
@@ -161,7 +211,7 @@ test('a receipt with a question cannot be saved until it is answered', async () 
   await fireEvent.press(await screen.findByText('Inbox 1'));
   await press(/^Casa Norte/);
   expect(await screen.findByRole('button', { name: 'Save', disabled: true })).toBeTruthy();
-  await press('Flooring');
+  await pick('Flooring');
   expect(await screen.findByRole('button', { name: 'Save to Flooring' })).toBeTruthy();
 });
 
@@ -169,7 +219,7 @@ test('what WhatsApp shares goes to the project that was picked, once it is read'
   mockShared.now = [{ contentUri: 'file:///one.jpg', contentType: 'image', contentMimeType: 'image/jpeg', originalName: 'one.jpg' }];
   await render(<App />);
   expect(await screen.findByText('Which project is it for?')).toBeTruthy();
-  await press('Flooring');
+  await pick('Flooring');
   await press('Add to inbox');
   await waitFor(() => expect(posts('/api/inbox')[0].body).toEqual({ originalName: 'one.jpg', contentBase64: 'QUJD' }));
   expect(mockShared.clear).toHaveBeenCalled();
@@ -223,4 +273,436 @@ test('a receipt that is not sent stays in the list and can be sent again', async
   meanwhile = null;
   await press(/^one.jpg, Not sent/);
   expect(await screen.findByText('Reading 1')).toBeTruthy();
+});
+
+const named = (name: string) => Object.values(projects).filter((p) => p.name === name);
+
+test('a new project opens as soon as it is made', async () => {
+  await render(<App />);
+  await press('New');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), ' Garden wall ');
+  await press('Create');
+  expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+  expect(screen.getByText('Start here')).toBeTruthy();
+  expect(posts('/api/projects').map((c) => c.body)).toEqual([{ name: 'Garden wall' }]);
+});
+
+test('a project whose answer is lost is not made a second time', async () => {
+  await render(<App />);
+  await press('New');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), 'Garden wall');
+  meanwhile = (path, body) => {
+    if (path !== '/api/projects' || !body) return;
+    make('Garden wall');
+    throw new TypeError('Network request failed');
+  };
+  await press('Create');
+  expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+  expect(posts('/api/projects')).toHaveLength(1);
+});
+
+test('a project that is not made says so and keeps its name', async () => {
+  await render(<App />);
+  await press('New');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), 'Flooring');
+  expect(screen.getByText('You have another project with this name.')).toBeTruthy();
+  meanwhile = (path, body) => (path === '/api/projects' && body ? 500 : undefined);
+  await press('Create');
+  expect(await screen.findByText(/^That did not work/)).toBeTruthy();
+  expect(screen.getByDisplayValue('Flooring')).toBeTruthy();
+});
+
+test('what WhatsApp shares can go to a project that does not exist yet', async () => {
+  mockShared.now = [{ contentUri: 'file:///one.jpg', contentType: 'image', contentMimeType: 'image/jpeg', originalName: 'one.jpg' }];
+  await render(<App />);
+  await pick('New project');
+  await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Garden wall');
+  await press('Create');
+  expect(await screen.findByRole('button', { name: 'Project, Garden wall' })).toBeTruthy();
+  await press('Add to inbox');
+  await waitFor(() => expect(posts('/api/inbox')).toHaveLength(1));
+  expect(named('Garden wall')).toHaveLength(1);
+  inbox = [waiting('new', { projectSlug: null, questions: [{ type: 'project' }] })];
+  await waitFor(() => expect(posts('/api/inbox/new')[0]?.body).toEqual({ projectSlug: 'garden-wall' }));
+});
+
+test('a receipt in the inbox can go to a project that does not exist yet', async () => {
+  inbox = [waiting('c', { projectSlug: null, questions: [{ type: 'project' }] })];
+  await render(<App />);
+  await fireEvent.press(await screen.findByText('Inbox 1'));
+  await press(/^Casa Norte/);
+  await pick('New project');
+  await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Garden wall');
+  await press('Create');
+  expect(await screen.findByRole('button', { name: 'Save to Garden wall' })).toBeTruthy();
+});
+
+const details = async () => {
+  await render(<App />);
+  await press(/^Flooring/);
+  await press('Details');
+};
+
+test('a new name goes on top of what somebody else saved first, and a later save keeps it', async () => {
+  await details();
+  await press(/^Name, Flooring/);
+  await fireEvent.changeText(await screen.findByLabelText('Name of the project'), 'Ground floor');
+  let first = true;
+  meanwhile = (path) => {
+    if (!first || !path.endsWith('/rename')) return;
+    first = false;
+    projects.flooring = { ...projects.flooring, revision: 7, expenses: [entry, { ...entry, id: 'theirs' }] };
+    return 409;
+  };
+  await press('Save');
+  await waitFor(() => expect(projects.flooring.name).toBe('Ground floor'));
+  expect(posts('/rename').map((c) => (c.body as { revision: number }).revision)).toEqual([1, 7]);
+  expect(projects.flooring.expenses).toHaveLength(2);
+  expect((await screen.findAllByText('Ground floor')).length).toBeGreaterThan(0);
+});
+
+test('deleting a project says what goes with it, and closes it', async () => {
+  await details();
+  await press(/^Delete project/);
+  expect(await screen.findByText(/^1 entry and 1 contract go with it\./)).toBeTruthy();
+  expect(projects.flooring).toBeTruthy();
+  await press('Delete');
+  expect(await screen.findByText('Deleted Flooring')).toBeTruthy();
+  expect(projects.flooring).toBeUndefined();
+  expect(await screen.findByText(/^No projects yet/)).toBeTruthy();
+  expect(screen.queryByText(/No connection/)).toBeNull();
+});
+
+test('only an owner can rename or delete a project', async () => {
+  const plain = global.fetch as unknown as (url: string, init: object) => Promise<{ json: () => Promise<{ projects?: object[] }> }>;
+  global.fetch = jest.fn(async (url: string, init: object) => {
+    const response = await plain(url, init);
+    return { ...response, json: async () => {
+      const body = await response.json();
+      return url.endsWith('/api/projects') ? { projects: body.projects?.map((p) => ({ ...p, role: 'member' })) } : body;
+    } };
+  }) as never;
+  await details();
+  expect(await screen.findByText('Where it went')).toBeTruthy();
+  expect(screen.queryByText('This project')).toBeNull();
+});
+
+test('a project that somebody else deleted closes, and is not a lost connection', async () => {
+  projects.pool = { ...projects.flooring, slug: 'pool', name: 'Pool' };
+  await render(<App />);
+  await screen.findByRole('button', { name: /^Flooring/ });
+  delete projects.flooring;
+  meanwhile = (path) => (path.includes('project=flooring') ? 404 : undefined);
+  await press(/^Flooring/);
+  await waitFor(() => expect(screen.queryByText('Flooring')).toBeNull());
+  expect(await screen.findByRole('button', { name: /^Pool/ })).toBeTruthy();
+  expect(screen.queryByText(/No connection/)).toBeNull();
+});
+
+test('the color that is picked is kept for the next time', async () => {
+  const first = await render(<App />);
+  await press('You, color and sign out');
+  expect(await screen.findByText('ana@example.com')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('radio', { name: 'Blue' }));
+  expect(screen.getByRole('radio', { name: 'Blue', checked: true })).toBeTruthy();
+  await first.unmount();
+  await render(<App />);
+  await press('You, color and sign out');
+  expect(await screen.findByRole('radio', { name: 'Blue', checked: true })).toBeTruthy();
+});
+
+async function editEntry() {
+  make('Electrical');
+  await openEntry();
+  await press('Edit');
+  await screen.findByText('Project');
+}
+const ids = (slug: string) => projects[slug].expenses.map((e) => e.id);
+
+test('an entry moves to another project and opens there', async () => {
+  await editEntry();
+  expect(screen.queryByText(/stops counting/)).toBeNull();
+  await pick('Electrical');
+  expect(await screen.findByText('This payment stops counting toward the contract in Flooring.')).toBeTruthy();
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+  // VoiceOver reads only the open card, and that names the project itself.
+  expect(await screen.findByText('Moved to Electrical', { includeHiddenElements: true })).toBeTruthy();
+  expect([ids('flooring'), ids('electrical')]).toEqual([[], ['m7']]);
+  expect(posts('/move').map((c) => c.body)).toEqual([{ to: 'electrical', revision: 1 }]);
+  expect(posts('/api/data')).toHaveLength(0);
+});
+
+test('other changes are saved before an entry moves, also to a new project', async () => {
+  await editEntry();
+  await fireEvent.changeText(screen.getByLabelText('Amount, R$'), '4.100');
+  await pick('New project');
+  await fireEvent.changeText(await screen.findByLabelText('Name of the new project'), 'Well');
+  await press('Create');
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Well.')).toBeTruthy();
+  expect(projects.well.expenses).toEqual([{ ...entry, amount: 4100 }]);
+  expect(posts('/move').map((c) => c.body)).toEqual([{ to: 'well', revision: 2 }]);
+});
+
+test('a bill says that its payments go with it', async () => {
+  const bill = { ...entry, id: 'b1', payee: 'Pedra Clara', category: 'Materials', description: 'Stone', amount: 2860, kind: 'bill' as const };
+  projects.flooring = { ...projects.flooring, expenses: [bill, { ...bill, id: 'p1', kind: 'expense', linkedTo: 'b1', description: 'First half', amount: 1430 }] };
+  make('Electrical');
+  await render(<App />);
+  await press(/^Flooring/);
+  await press(/^Pedra Clara, R\$ 2.860, Stone,/);
+  await press('Edit');
+  await pick('Electrical');
+  expect(await screen.findByText('Its payment goes with it.')).toBeTruthy();
+  await press('Save and move');
+  await waitFor(() => expect(ids('electrical')).toEqual(['b1', 'p1']));
+});
+
+test('a payment of a bill says which bill it stops paying', async () => {
+  const bill = { ...entry, id: 'b1', payee: 'Pedra Clara', amount: 9000, kind: 'bill' as const };
+  projects.flooring = { ...projects.flooring, expenses: [bill, { ...entry, linkedTo: 'b1' }] };
+  await editEntry();
+  await pick('Electrical');
+  expect(await screen.findByText('This payment stops counting toward the bill from Pedra Clara in Flooring.')).toBeTruthy();
+});
+
+test.each([
+  [409, { error: 'divided', payment: 'm7' }, 'Not moved. The payment of R$ 4.000 on December 11, 2026 also pays something else. Change that payment first.'],
+  [409, { error: 'receipt missing' }, 'Not moved. Its receipt could not be moved.'],
+  [403, { error: 'forbidden' }, 'Not moved. You can only look at one of the two projects.'],
+  [500, {}, 'Not moved. Check your connection and try again.'],
+])('a move that is refused with %s %j says why, and the entry stays', async (status, body, says) => {
+  await editEntry();
+  refusal = body;
+  meanwhile = (path) => (path.endsWith('/move') ? status : undefined);
+  await pick('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText(says)).toBeTruthy();
+  expect(ids('flooring')).toEqual(['m7']);
+  expect(posts('/move')).toHaveLength(1);
+});
+
+test('a change that was saved before the move failed is not called lost', async () => {
+  await editEntry();
+  meanwhile = (path) => (path.endsWith('/move') ? 500 : undefined);
+  await fireEvent.changeText(screen.getByLabelText('Amount, R$'), '4.100');
+  await pick('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText('Saved, but not moved. Check your connection and try again.')).toBeTruthy();
+  expect(projects.flooring.expenses[0].amount).toBe(4100);
+  meanwhile = null;
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+});
+
+test('a move whose answer is lost is asked again and ends in one entry', async () => {
+  await editEntry();
+  const plain = global.fetch;
+  let lost = false;
+  global.fetch = jest.fn(async (url: string, init: never) => {
+    const response = await plain(url, init);
+    if (!url.endsWith('/move') || lost) return response;
+    lost = true;
+    await response.json();
+    throw new TypeError('Network request failed');
+  }) as never;
+  await pick('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+  expect([ids('flooring'), ids('electrical')]).toEqual([[], ['m7']]);
+});
+
+test('a move starts again from what somebody else saved first', async () => {
+  await editEntry();
+  refusal = { error: 'revision conflict', revision: 2 };
+  meanwhile = (path, body) => {
+    if (!path.endsWith('/move') || (body as { revision: number }).revision === 2) return;
+    projects.flooring = { ...projects.flooring, revision: 2, expenses: [entry, { ...entry, id: 'theirs' }] };
+    return 409;
+  };
+  await pick('Electrical');
+  await press('Save and move');
+  expect(await screen.findByText('Weekly payment, for Electrical.')).toBeTruthy();
+  expect([ids('flooring'), ids('electrical')]).toEqual([['theirs'], ['m7']]);
+});
+
+test('a long list of projects is in the order of the names and finds one without its accent', async () => {
+  for (const n of [8, 3, 5, 1, 7, 2, 6, 4]) make(`Project ${n}`);
+  projects.agua = { ...projects.flooring, slug: 'agua', name: 'Água', expenses: [] };
+  await openEntry();
+  await press('Edit');
+  await press('Project, Flooring');
+  const names = (await screen.findAllByText(/^(Água|Flooring|Project \d)$/)).map((t) => String(t.props.children));
+  expect(names.slice(-10)).toEqual(['Água', 'Flooring', ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Project ${n}`)]);
+  expect(screen.getByRole('button', { name: 'Flooring', selected: true })).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('Search the projects'), 'agu');
+  expect(screen.queryByText('Project 1')).toBeNull();
+  await press('Água');
+  expect(await screen.findByRole('button', { name: 'Project, Água' })).toBeTruthy();
+});
+
+test('a search that finds no project makes one with that name', async () => {
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) make(`Project ${n}`);
+  await openEntry();
+  await press('Edit');
+  await press('Project, Flooring');
+  await fireEvent.changeText(await screen.findByLabelText('Search the projects'), 'Pergola');
+  expect(await screen.findByText('No project has that name.')).toBeTruthy();
+  await press('New project “Pergola”');
+  expect(await screen.findByDisplayValue('Pergola')).toBeTruthy();
+  await press('Create');
+  expect(await screen.findByRole('button', { name: 'Project, Pergola' })).toBeTruthy();
+  expect(named('Pergola')).toHaveLength(1);
+});
+
+test('a short list has no search, and closing it changes nothing', async () => {
+  await editEntry();
+  await press('Project, Flooring');
+  expect(await screen.findByText('Which project?')).toBeTruthy();
+  expect(screen.queryByLabelText('Search the projects')).toBeNull();
+  await press('Close');
+  await waitFor(() => expect(screen.queryByText('Which project?')).toBeNull());
+  expect(await screen.findByRole('button', { name: 'Project, Flooring' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+});
+
+test('a project that the person may only look at is not in the list', async () => {
+  make('Roof');
+  const plain = global.fetch as unknown as (url: string, init: object) => Promise<{ json: () => Promise<{ projects?: { slug: string }[] }> }>;
+  global.fetch = jest.fn(async (url: string, init: object) => {
+    const response = await plain(url, init);
+    return { ...response, json: async () => {
+      const body = await response.json();
+      return url.endsWith('/api/projects') ? { projects: body.projects?.map((p) => ({ ...p, role: p.slug === 'roof' ? 'reviewer' : 'owner' })) } : body;
+    } };
+  }) as never;
+  await editEntry();
+  await press('Project, Flooring');
+  expect(await screen.findByRole('button', { name: 'Electrical' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Roof' })).toBeNull();
+});
+
+/** A house with two subcontracts, and a trip that is not part of it. */
+function house() {
+  const paid = (id: string, amount: number, category: string, date = '2026-10-02') => ({ ...entry, id, amount, category, date });
+  const add = (name: string, partOf: string | null, more: Partial<Saved> = {}) => {
+    const { slug } = make(name);
+    projects[slug] = { ...projects[slug], partOf, ...more };
+  };
+  projects = {};
+  add('Beach house', null);
+  add('Beach house - Flooring', 'beach-house', { expenses: [paid('a', 1000, 'Labor'), paid('b', 400.4, 'Materials')], plannedLabor: 3000 });
+  add('Beach house - Roof', 'beach-house', { expenses: [paid('c', 500, 'Labor')], plannedLabor: 500 });
+  add('Beach house - Gate', 'beach-house');
+  add('Lisbon trip', null, { expenses: [paid('d', 90, 'Food', '2026-05-22')] });
+}
+
+test('the list has one line for a project with its subcontracts, and no total of everything', async () => {
+  house();
+  await render(<App />);
+  expect(await screen.findByRole('button', { name: 'Beach house, R$ 1.900,40, Labor 1.500   Materials 400, R$ 2.000 outstanding' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Lisbon trip, R\$ 90, Last paid May 22/ })).toBeTruthy();
+  expect(screen.queryByText(/Flooring/)).toBeNull();
+  expect(screen.queryByText('Paid')).toBeNull();
+});
+
+test('a project shows its totals and each subcontract, and the way back goes through it', async () => {
+  house();
+  projects['beach-house'].expenses = [{ ...entry, id: 'z', amount: 10, category: 'Tax' }];
+  await render(<App />);
+  await press(/^Beach house/);
+  expect(await screen.findByLabelText('Labor: R$ 1.500')).toBeTruthy();
+  expect(screen.getByLabelText('Other: R$ 10')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Flooring, R$ 1.400,40, Labor 1.000   Materials 400, R$ 2.000 outstanding' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Roof, R$ 500, Labor 500, Contract paid in full' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Gate, R$ 0, Nothing yet' })).toBeTruthy();
+  await press('Outstanding: R$ 2.000');
+  expect(await screen.findByLabelText('Left on contracts: R$ 2.000')).toBeTruthy();
+  expect(screen.getByLabelText('Bills not paid: R$ 0')).toBeTruthy();
+  await press(/^Not in a subcontract/);
+  expect(await screen.findByText('Marcos Pereira')).toBeTruthy();
+  await press('Back to Beach house');
+  await press(/^Flooring/);
+  expect(await screen.findByText('Flooring')).toBeTruthy();
+  await press('Back to Beach house');
+  await press('Back to Projects');
+  expect(await screen.findByRole('button', { name: /^Lisbon trip/ })).toBeTruthy();
+});
+
+test('a new subcontract is made inside its project', async () => {
+  house();
+  await render(<App />);
+  await press(/^Beach house/);
+  await press('New subcontract');
+  await fireEvent.changeText(await screen.findByLabelText('Name'), 'Garden');
+  await press('Create');
+  expect(await screen.findByText('Start here')).toBeTruthy();
+  expect(posts('/api/projects').map((c) => c.body)).toEqual([{ name: 'Garden', partOf: 'beach-house' }]);
+});
+
+test('projects are put in a new one, and those with its name are picked already', async () => {
+  house();
+  for (const one of Object.values(projects)) one.partOf = null;
+  await render(<App />);
+  await press(/^Beach house, /);
+  await press('Details');
+  await press(/^Put projects in it/);
+  expect(await screen.findByRole('checkbox', { name: 'Beach house - Roof', checked: true })).toBeTruthy();
+  expect(screen.getByRole('checkbox', { name: 'Lisbon trip', checked: false })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('checkbox', { name: 'Beach house - Gate' }));
+  await press('Save');
+  expect(await screen.findByText(/^2 subcontracts\./)).toBeTruthy();
+  expect(posts('/part-of').map((c) => [c.path, c.body])).toEqual([
+    ['/api/projects/beach-house-flooring/part-of', { to: 'beach-house' }],
+    ['/api/projects/beach-house-roof/part-of', { to: 'beach-house' }],
+  ]);
+});
+
+test('when some are not saved it says so, and a second try sends only the rest', async () => {
+  house();
+  for (const one of Object.values(projects)) one.partOf = null;
+  await render(<App />);
+  await press(/^Beach house, /);
+  await press('Details');
+  await press(/^Put projects in it/);
+  meanwhile = (path) => (path.includes('roof/part-of') ? 500 : undefined);
+  await press('Save');
+  expect(await screen.findByText(/^Not all of them were saved/)).toBeTruthy();
+  meanwhile = null;
+  calls = [];
+  await press('Save');
+  expect(await screen.findByText(/^3 subcontracts\./)).toBeTruthy();
+  expect(posts('/part-of').map((c) => c.path)).toEqual(['/api/projects/beach-house-roof/part-of']);
+});
+
+test('a subcontract is taken out from its details', async () => {
+  house();
+  await render(<App />);
+  await press(/^Beach house/);
+  await press(/^Roof/);
+  await press('Details');
+  await press('Part of, Beach house');
+  await press('Nothing');
+  await waitFor(() => expect(projects['beach-house-roof'].partOf).toBeNull());
+  expect(await screen.findByRole('button', { name: 'Part of, Nothing' })).toBeTruthy();
+});
+
+test('an older server offers no subcontracts', async () => {
+  await details();
+  expect(await screen.findByText('This project')).toBeTruthy();
+  expect(screen.queryByText('Part of')).toBeNull();
+  expect(screen.queryByText('Put projects in it')).toBeNull();
+});
+
+test('a receipt that is added from a project with subcontracts asks which one', async () => {
+  house();
+  await render(<App />);
+  await press(/^Beach house/);
+  await press('Add receipts');
+  await press(/^Type it in/);
+  await press('Project, none');
+  expect(await screen.findByRole('button', { name: 'Flooring' })).toBeTruthy();
+  await press('Flooring');
+  expect(await screen.findByRole('button', { name: 'Project, Beach house - Flooring' })).toBeTruthy();
 });

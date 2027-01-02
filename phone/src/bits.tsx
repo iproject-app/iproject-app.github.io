@@ -7,12 +7,16 @@ const PATHS = {
   close: 'M6 6l12 12M18 6L6 18',
   go: 'M9 5l7 7-7 7',
   back: 'M15 5l-7 7 7 7',
+  down: 'M5 9l7 7 7-7',
+  up: 'M5 15l7-7 7 7',
+  check: 'M5 12.5l5 5L19.500 7',
   find: 'M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M15.5 15.5L20.5 20.5',
   pen: 'M5 19l1-4L16 5l3 3L9 18z',
   plus: 'M12 5v14M5 12h14',
   photo: 'M5.5 5h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM4 16l5-5 4 4 3-3 4.5 4.5',
   file: 'M6 3.5h8l4 4v13H6zM14 3.5v4h4',
   share: 'M12 15V4M8 7.5L12 3.500l4 4M6 11H5v9.500h14V11h-1',
+  person: 'M8.500 8a3.500 3.500 0 1 0 7 0a3.500 3.500 0 1 0-7 0M5 20c0-4 3-6 7-6s7 2 7 6',
   camera: 'M4 8h3.5L9 5.500h6L16.500 8H20v11H4zM8.400 13a3.600 3.600 0 1 0 7.200 0a3.600 3.600 0 1 0-7.200 0',
 } as const;
 
@@ -34,7 +38,7 @@ export function Round({ icon, label, onPress, filled }: { icon: keyof typeof PAT
       accessibilityLabel={label}
       hitSlop={6}
       onPress={onPress}
-      style={({ pressed }) => [filled ? s.find : s.close, filled && { backgroundColor: look.quiet }, pressed && s.pressed]}
+      style={({ pressed }) => [filled ? s.find : s.close, filled && { backgroundColor: look.low }, pressed && s.pressed]}
     >
       <Icon name={icon} size={filled ? 22 : 24} />
     </Pressable>
@@ -55,20 +59,22 @@ interface ActProps {
   label: string;
   onPress: () => void;
   main?: boolean;
+  /** It deletes something. */
+  gone?: boolean;
   off?: boolean;
   busy?: boolean;
 }
 
-export function Act({ label, onPress, main, off, busy }: ActProps) {
+export function Act({ label, onPress, main, gone, off, busy }: ActProps) {
   const look = useLook();
-  const color = main ? look.sheet : look.text;
+  const color = gone ? '#ffffff' : main ? look.sheet : look.text;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled: Boolean(off || busy), busy: Boolean(busy) }}
       disabled={off || busy}
       onPress={onPress}
-      style={({ pressed }) => [s.act, { backgroundColor: main ? look.text : look.quiet }, off && s.off, pressed && s.pressed]}
+      style={({ pressed }) => [s.act, { backgroundColor: gone ? '#b3261e' : main ? look.text : look.quiet }, off && s.off, pressed && s.pressed]}
     >
       {busy ? <ActivityIndicator color={color} /> : <Text numberOfLines={1} adjustsFontSizeToFit style={[s.actText, { color }]}>{label}</Text>}
     </Pressable>
@@ -93,7 +99,7 @@ export function Chip({ label, on, onPress, rest }: { label: string; on: boolean;
       accessibilityRole="button"
       accessibilityState={{ selected: on }}
       onPress={onPress}
-      style={({ pressed }) => [s.chip, { backgroundColor: on ? look.text : rest ?? look.quiet }, pressed && s.pressed]}
+      style={({ pressed }) => [s.chip, { backgroundColor: on ? look.text : rest ?? look.low }, pressed && s.pressed]}
     >
       <Text numberOfLines={1} style={[s.chipText, { color: on ? look.back : look.text }]}>{label}</Text>
     </Pressable>
@@ -107,17 +113,20 @@ interface RowProps {
   right?: string;
   askNote?: boolean;
   askRight?: boolean;
+  /** A third line. */
+  more?: string;
+  askMore?: boolean;
   onPress?: () => void;
 }
 
 /** One line of a list: who and how much, then what for and when. */
-export function Row({ title, amount, note, right, askNote, askRight, onPress }: RowProps) {
+export function Row({ title, amount, note, right, askNote, askRight, more, askMore, onPress }: RowProps) {
   const look = useLook();
   const ask = { color: look.ask, fontFamily: font.bold };
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={[title, amount, note, right].filter(Boolean).join(', ')}
+      accessibilityLabel={[title, amount, note, right, more].filter(Boolean).join(', ')}
       disabled={!onPress}
       onPress={onPress}
       style={({ pressed }) => [s.row, { borderBottomColor: look.rule }, pressed && { backgroundColor: look.quiet }]}
@@ -130,6 +139,7 @@ export function Row({ title, amount, note, right, askNote, askRight, onPress }: 
         <Text numberOfLines={2} style={[s.rowNote, { color: look.soft }, askNote && ask]}>{note}</Text>
         {right ? <Text style={[s.rowRight, { color: look.soft }, askRight && ask]}>{right}</Text> : null}
       </View>
+      {more ? <Text style={[s.rowRight, { color: look.soft }, askMore && ask]}>{more}</Text> : null}
     </Pressable>
   );
 }
@@ -183,7 +193,7 @@ export function Part({ title, facts, say, onPress, children }: { title: string; 
 }
 
 /** A line inside a sheet that opens another sheet. */
-export function Sub({ title, note, amount, onPress }: { title: string; note: string; amount?: string; onPress: () => void }) {
+export function Sub({ title, note, amount, gone, onPress }: { title: string; note?: string; amount?: string; /** It deletes something. */ gone?: boolean; onPress: () => void }) {
   const look = useLook();
   return (
     <Pressable
@@ -193,8 +203,8 @@ export function Sub({ title, note, amount, onPress }: { title: string; note: str
       style={({ pressed }) => [s.sub, { borderBottomColor: look.rule }, pressed && { backgroundColor: look.quiet }]}
     >
       <View style={s.grow}>
-        <Text style={[s.subTitle, { color: look.text }]}>{title}</Text>
-        <Text style={[s.subNote, { color: look.soft }]}>{note}</Text>
+        <Text style={[s.subTitle, { color: gone ? look.gone : look.text }]}>{title}</Text>
+        {note ? <Text style={[s.subNote, { color: look.soft }]}>{note}</Text> : null}
       </View>
       {amount ? <Text style={[s.subAmount, { color: look.text }]}>{amount}</Text> : null}
       <Icon name="go" size={16} color={look.soft} />
@@ -235,7 +245,7 @@ export function Field({ label, ...input }: { label: string } & TextInputProps) {
       <TextInput
         accessibilityLabel={label}
         placeholderTextColor={look.soft}
-        keyboardAppearance={look.back === '#000000' ? 'dark' : 'light'}
+        keyboardAppearance={look.dark ? 'dark' : 'light'}
         style={[s.input, { borderColor: look.soft, color: look.text }]}
         {...input}
       />

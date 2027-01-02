@@ -4,11 +4,13 @@ import { useCreateProject, type CreatedProject } from '../lib/projectAdmin';
 
 interface Props {
   open: boolean;
+  /** Makes a subcontract of this project. */
+  partOf?: string;
   onCreated: (created: CreatedProject) => void;
   onClose: () => void;
 }
 
-export function CreateProjectModal({ open, onCreated, onClose }: Props) {
+export function CreateProjectModal({ open, partOf, onCreated, onClose }: Props) {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -42,7 +44,7 @@ export function CreateProjectModal({ open, onCreated, onClose }: Props) {
     setError(null);
     setSubmitting(true);
     try {
-      const created = await createProject(trimmed);
+      const created = await createProject(trimmed, partOf);
       onCreated(created);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : t('errors.saveFailed');
@@ -61,7 +63,7 @@ export function CreateProjectModal({ open, onCreated, onClose }: Props) {
       >
         <header className="flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-slate-900">
-            {t('home.newProjectTitle')}
+            {t(partOf ? 'parts.newTitle' : 'home.newProjectTitle')}
           </h2>
           <button
             type="button"

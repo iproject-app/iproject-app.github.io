@@ -1,6 +1,7 @@
 import { saveErrorKind } from '../lib/saveErrors';
 import { useEffect, useRef, useState } from 'react';
-import type { ProjectData } from '../lib/types';
+import { groupingChanges, groupingOf, GroupSettings } from './GroupSettings';
+import type { Project, ProjectData } from '../lib/types';
 import { useTranslation, type TranslationKey } from '../i18n';
 import {
   ContactsManager,
@@ -27,6 +28,9 @@ interface Props {
   /** Soft-delete this project. The parent wires this to the delete API and
    *  is responsible for navigating away once the promise resolves. */
   onDelete?: () => Promise<void>;
+  /** Every project, when this one may be put with others. */
+  projects?: Project[];
+  onPartOf?: (slug: string, to: string | null) => Promise<void>;
   onClose: () => void;
 }
 
@@ -51,6 +55,8 @@ export function SettingsModal({
   onSave,
   onRename,
   onDelete,
+  projects,
+  onPartOf,
   onClose,
 }: Props) {
   const { t } = useTranslation();
@@ -61,6 +67,7 @@ export function SettingsModal({
   const [contractDraft, setContractDraft] = useState<ContractDraft>(() =>
     projectToContractDraft(data),
   );
+  const [grouping, setGrouping] = useState(() => groupingOf(projects ?? [], data.slug));
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -76,6 +83,11 @@ export function SettingsModal({
       setDeleting(false);
     }
   }, [open, data]);
+
+  // By itself, because a change of it must not take away what was typed.
+  useEffect(() => {
+    if (open) setGrouping(groupingOf(projects ?? [], data.slug));
+  }, [open, projects, data.slug]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -101,7 +113,15 @@ export function SettingsModal({
       if (nameChanged && onRename) {
         await onRename(trimmedName, next);
       }
+      // All of it is known before the first one changes the list.
+      const moves = projects && onPartOf ? groupingChanges(data.slug, groupingOf(projects, data.slug), grouping) : [];
       await onSave(next);
+      try {
+        for (const [slug, to] of moves) await onPartOf?.(slug, to);
+      } catch {
+        setError(t('parts.failed'));
+        return;
+      }
       onClose();
     } catch (e: unknown) {
       const msg = t(`save.${saveErrorKind(e)}`);
@@ -188,6 +208,9 @@ export function SettingsModal({
                   {t('general.slugHint')}
                 </span>
               </div>
+              {projects && onPartOf && (
+                <GroupSettings slug={data.slug} projects={projects} value={grouping} onChange={setGrouping} disabled={saving} />
+              )}
               {onDelete && (
                 <section
                   aria-label={t('general.dangerZone')}

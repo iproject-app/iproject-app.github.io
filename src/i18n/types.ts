@@ -70,6 +70,46 @@ export interface Translations {
   'edit.deleting': string;
   'edit.close': string;
 
+  'parts.paid': string;
+  'parts.labor': string;
+  'parts.materials': string;
+  'parts.other': string;
+  'parts.bills': string;
+  'parts.contracts': string;
+  'parts.owed': string;
+  'parts.settled': string;
+  'parts.last': string;
+  'parts.nothing': string;
+  'parts.adding': string;
+  'parts.notLoaded': string;
+  'parts.itself': string;
+  'parts.title': string;
+  'parts.new': string;
+  'parts.newTitle': string;
+  'parts.partOf': string;
+  'parts.none': string;
+  'parts.failed': string;
+
+  'move.project': string;
+  'move.new': string;
+  'move.newName': string;
+  'move.nameNeeded': string;
+  'move.save': string;
+  'move.stopsBill': string;
+  'move.stopsContract': string;
+  'move.takesOne': string;
+  'move.takesMany': string;
+  'move.projectFailed': string;
+  'move.saved': string;
+  'move.notMoved': string;
+  'move.divided': string;
+  'move.dividedUnknown': string;
+  'move.receipt': string;
+  'move.forbidden': string;
+  'move.gone': string;
+  'move.stale': string;
+  'move.failed': string;
+
   'detail.title': string;
   'detail.edit': string;
   'detail.payer': string;

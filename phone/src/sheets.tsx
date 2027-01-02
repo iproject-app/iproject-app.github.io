@@ -4,18 +4,21 @@ import * as Sharing from 'expo-sharing';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
 import { findBillById, isBill, remainingOnBill } from '../../src/lib/bills';
+import { dividedPayment, moveEffect, moveRefusal } from '../../src/lib/move';
 import { weeklyPayments } from '../../src/lib/payees';
+import { addUp, knowsParts, parentOf, partsOf } from '../../src/lib/subcontracts';
 import { byCategory, totalSpent } from '../../src/lib/summaries';
 import type { Expense, ProjectData } from '../../src/lib/types';
 import { Act, Chips, Field, Label, Lines, Meter, Part, Say, Sub } from './bits';
-import { add, Changed, contractOf, edit, newestFirst, remove, repeatOf, usualPayer } from './entries';
+import { add, Changed, contractOf, edit, newestFirst, remove, repeatOf, same, usualPayer } from './entries';
 import { isPdf } from './files';
 import { Form, PickDay, type Filled } from './Form';
 import { useHome, isReady } from './home';
 import { needs } from './lists';
 import { SIDE } from './look';
+import { DeleteCard, PartOfCard, PartsCard, ProjectField, RenameCard } from './projects';
 import { Peek, Whole } from './Receipt';
-import { headers, inboxFilePath, receiptPath, SERVER } from './server';
+import { headers, inboxFilePath, receiptPath, SERVER, ServerError } from './server';
 import { Page, Sheet } from './Sheet';
 import type { Shown } from './shown';
 import { amountOf, count, longDay, money, readAmount, shortDay, toISO, typedAmount, weekDay } from './words';
@@ -25,11 +28,40 @@ interface Common {
   onClose: () => void;
   onAdd: () => void;
   show: (what: Shown) => void;
+  /** Closes every other sheet too. */
+  showOnly: (what: Shown) => void;
   back?: { to: string; onPress: () => void };
 }
 
+/** An entry that stayed where it was. Its message is for the person. */
+class NotMoved extends Error {}
+
+function whyNotMoved(error: unknown, project: ProjectData): string {
+  const body = error instanceof ServerError ? error.body : undefined;
+  const why = moveRefusal(error instanceof ServerError ? error.status : undefined, body);
+  if (why === 'divided') {
+    const payment = dividedPayment(body, project);
+    return payment
+      ? `The payment of ${amountOf(payment)} on ${longDay(payment.date)} also pays something else. Change that payment first.`
+      : 'One of its payments also pays something else. Change that payment first.';
+  }
+  if (why === 'receipt') return 'Its receipt could not be moved.';
+  if (why === 'forbidden') return 'You can only look at one of the two projects.';
+  if (why === 'gone') return 'The entry or the project is not there any more.';
+  if (why === 'stale') return 'Somebody else is changing this project. Try again.';
+  return 'Check your connection and try again.';
+}
+
+function leavingText(entry: Expense, project: ProjectData): string {
+  const effect = moveEffect(entry, project);
+  if (effect?.kind === 'bill') return `This payment stops counting toward the bill from ${effect.bill.payee || 'no name'} in ${project.name}.`;
+  if (effect?.kind === 'contract') return `This payment stops counting toward the contract in ${project.name}.`;
+  if (effect?.kind === 'payments') return effect.count === 1 ? 'Its payment goes with it.' : `Its ${effect.count} payments go with it.`;
+  return '';
+}
+
 export const explain = (error: unknown) =>
-  error instanceof Changed ? 'Somebody else changed this entry. Close it and open it again.' : 'Not saved. Check your connection and try again.';
+  error instanceof NotMoved ? error.message : error instanceof Changed ? 'Somebody else changed this entry. Close it and open it again.' : 'Not saved. Check your connection and try again.';
 
 /** What the form says about an entry. */
 const entryFields = ({ payee, payer, amount, date, description, category, isBill: bill }: Filled) =>
@@ -83,8 +115,8 @@ function PaidToPage({ name, entries, back }: { name: string; entries: Expense[];
   );
 }
 
-function EntrySheet({ project, entry, onClose, back, show }: { project: ProjectData; entry: Expense } & Common) {
-  const { open, save, tell, token } = useHome();
+function EntrySheet({ project, entry, onClose, back, show, showOnly }: { project: ProjectData; entry: Expense } & Common) {
+  const { open, projects, save, moveEntry, tell, token } = useHome();
   const [page, setPage] = useState<'receipt' | 'others' | 'edit' | 'pay' | null>(null);
   const [sharing, setSharing] = useState(false);
   const all = project.expenses;
@@ -119,8 +151,21 @@ function EntrySheet({ project, entry, onClose, back, show }: { project: ProjectD
   const change = async (filled: Filled) => {
     const after: Expense = { ...entry, ...entryFields(filled) };
     if (filled.isBill) delete after.linkedTo;
-    await save(project.slug, edit(entry, after));
-    setPage(null);
+    const { slug: to } = filled;
+    const moves = to !== project.slug;
+    const saves = !moves || !same(entry, after);
+    if (saves) await save(project.slug, edit(entry, after));
+    if (!moves) return setPage(null);
+    try {
+      await moveEntry(project.slug, entry.id, to, (loaded) => {
+        tell({ text: `Moved to ${projects?.find((p) => p.slug === to)?.name ?? 'the other project'}` });
+        setPage(null);
+        if (loaded) showOnly({ kind: 'entry', slug: to, id: entry.id });
+        else onClose();
+      });
+    } catch (error) {
+      throw new NotMoved(`${saves ? 'Saved, but not moved.' : 'Not moved.'} ${whyNotMoved(error, project)}`);
+    }
   };
   const pay = async (filled: Filled) => {
     await save(project.slug, add({ ...entryFields(filled), id: payId, currency: 'BRL', linkedTo: entry.id }));
@@ -160,6 +205,8 @@ function EntrySheet({ project, entry, onClose, back, show }: { project: ProjectD
           <Form
             title="Check the entry"
             back={to}
+            canMove={projects?.find((p) => p.slug === project.slug)?.role !== 'reviewer'}
+            leaving={({ category, isBill: still }) => leavingText({ ...entry, category, kind: still ? 'bill' : 'expense' }, project)}
             start={{ ...entry, isBill: bill, slug: project.slug }}
             custom={project.customCategories}
             onSave={change}
@@ -333,7 +380,7 @@ function InboxSheet({ item, onClose }: { item: InboxItem } & Common) {
     >
       {problem ? <View style={s.note}><Say ask>{problem}</Say></View> : null}
       {question?.type === 'project' ? (
-        <Part title="The project"><Chips of={(projects ?? []).map((p) => ({ id: p.slug, label: p.name }))} now={null} onPick={(projectSlug) => answer({ projectSlug })} /></Part>
+        <Part title="The project"><ProjectField now={null} onPick={(projectSlug) => answer({ projectSlug })} /></Part>
       ) : null}
       {question?.type === 'date' ? (
         <Part title="The date"><Chips of={question.options.map((id) => ({ id, label: longDay(id) }))} now={null} onPick={(date) => answer({ answers: { date } })} /></Part>
@@ -375,28 +422,51 @@ function Tall(what: { path: string; isPdf: boolean }) {
 }
 
 function ProjectSheet({ project, onClose, onAdd, show, back }: { project: ProjectData } & Common) {
-  const [page, setPage] = useState(false);
-  const all = project.expenses;
+  const { projects, open } = useHome();
+  const [page, setPage] = useState<'contract' | 'name' | 'partOf' | 'parts' | 'delete' | null>(null);
+  const leave = () => setPage(null);
+  // An older server says no role. It refuses by itself what is not allowed.
+  const role = projects?.find((p) => p.slug === project.slug)?.role ?? 'owner';
+  const known = projects ?? [];
+  const parent = parentOf(known, project.slug);
+  const parts = partsOf(known, project.slug);
+  const family = [project, ...parts.flatMap(({ slug }) => open[slug] ?? [])];
+  const empty = !parts.length && !project.expenses.length && !contractOf(project);
+  const all = family.flatMap((p) => p.expenses);
   const contract = contractOf(project);
-  const due = all.filter((e) => isBill(e) && remainingOnBill(e, all) > 0);
-  const toGo = (contract?.toGo ?? 0) + due.reduce((sum, e) => sum + remainingOnBill(e, all), 0);
+  const due = family.flatMap((p) => p.expenses.filter((e) => isBill(e) && remainingOnBill(e, all) > 0).map((e) => ({ e, slug: p.slug })));
+  const toGo = addUp(family).outstanding;
   const kinds = byCategory(all);
   const withReceipt = all.filter((e) => e.receipt).length;
   return (
     <Sheet
       title={project.name}
-      why={`${count(all.length, 'entry', 'entries')}, ${withReceipt === all.length ? 'all with a receipt' : `${withReceipt || 'none'} with a receipt`}.`}
+      why={`${parts.length ? `${count(parts.length, 'subcontract')}. ` : ''}${!all.length ? 'Nothing here yet.' : `${count(all.length, 'entry', 'entries')}, ${withReceipt === all.length ? 'all with a receipt' : `${withReceipt || 'none'} with a receipt`}.`}`}
       money={['Paid ', money(totalSpent(all)), toGo > 0 ? `, ${money(toGo)} to go` : '']}
       back={back}
       onClose={onClose}
-      actions={
+      actions={empty ? null : (
         <>
           <Act main label="Add receipts" onPress={onAdd} />
-          {contract ? null : <Act label="Add a contract" onPress={() => setPage(true)} />}
+          {contract || parts.length ? null : <Act label="Add a contract" onPress={() => setPage('contract')} />}
         </>
+      )}
+      page={
+        page === 'contract' ? <ContractForm project={project} back={{ to: project.name, onPress: leave }} />
+          : page === 'name' ? <RenameCard project={project} onClose={leave} />
+            : page === 'partOf' ? <PartOfCard slug={project.slug} onClose={leave} />
+            : page === 'parts' ? <PartsCard project={project} onClose={leave} />
+            : page === 'delete' ? <DeleteCard project={project} onDeleted={onClose} onClose={leave} />
+              : null
       }
-      page={page ? <ContractForm project={project} back={{ to: project.name, onPress: () => setPage(false) }} /> : null}
     >
+      {empty ? (
+        <>
+          <Part title="Start here" />
+          <Sub title="Add a contract" note="A price and the dates" onPress={() => setPage('contract')} />
+          <Sub title="Add receipts" note="Photos, files, or from another app" onPress={onAdd} />
+        </>
+      ) : null}
       {contract ? (
         <>
           <Part title="Contract" />
@@ -404,9 +474,18 @@ function ProjectSheet({ project, onClose, onAdd, show, back }: { project: Projec
         </>
       ) : null}
       {due.length ? <Part title="Bills to pay" /> : null}
-      {due.map((e) => <Sub key={e.id} title={e.payee || 'No name'} note={e.description || e.category} amount={money(remainingOnBill(e, all))} onPress={() => show({ kind: 'entry', slug: project.slug, id: e.id })} />)}
+      {due.map(({ e, slug }) => <Sub key={e.id} title={e.payee || 'No name'} note={e.description || e.category} amount={money(remainingOnBill(e, all))} onPress={() => show({ kind: 'entry', slug, id: e.id })} />)}
       {kinds.length ? <Part title="Where it went" /> : null}
       <Lines of={kinds.map(({ category, total }) => ({ key: category, label: category, value: money(total) }))} />
+      {role === 'owner' ? (
+        <>
+          <Part title="This project" />
+          <Sub title="Name" note={project.name} onPress={() => setPage('name')} />
+          {knowsParts(known) && !parts.length ? <Sub title="Part of" note={parent?.name ?? 'Nothing'} onPress={() => setPage('partOf')} /> : null}
+          {knowsParts(known) && !parent ? <Sub title="Put projects in it" note={parts.length ? count(parts.length, 'subcontract') : 'They become its subcontracts'} onPress={() => setPage('parts')} /> : null}
+          <Sub gone title="Delete project" note={parts.length ? 'Its subcontracts stay' : all.length ? 'Asks first' : 'Nothing in it yet'} onPress={() => setPage('delete')} />
+        </>
+      ) : null}
     </Sheet>
   );
 }

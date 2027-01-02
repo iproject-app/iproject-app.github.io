@@ -8,7 +8,7 @@ export class Changed extends Error {}
 
 export type Change = (project: ProjectData) => ProjectData;
 
-const same = (a: Expense, b: Expense) => {
+export const same = (a: Expense, b: Expense) => {
   const names = [...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof Expense)[];
   return names.every((name) => a[name] === b[name]);
 };
