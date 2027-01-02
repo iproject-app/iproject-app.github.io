@@ -4,7 +4,9 @@ import type { Expense, ProjectData } from '../lib/types';
 import { categorySuggestions } from '../lib/categories';
 import { contactSuggestions, normalizeContactName } from '../lib/contacts';
 import { formatDate, formatMoney } from '../lib/format';
+import { ApiError } from '../lib/api';
 import { findBillById, openBills } from '../lib/bills';
+import { dividedPayment, moveEffect, moveRefusal } from '../lib/move';
 import {
   validateExpense,
   type ExpenseFormInput,
@@ -14,6 +16,7 @@ import { AddExpenseFields } from './AddExpenseFields';
 import { BillBadge } from './BillBadge';
 import { BillPicker } from './BillPicker';
 import { CategoryBadge } from './CategoryBadge';
+import { MoveField, type Target } from './MoveField';
 import { ReceiptLink } from './ReceiptLink';
 import { ReceiptViewer } from './ReceiptViewer';
 
@@ -24,6 +27,12 @@ interface Props {
   saving: boolean;
   onSave: (next: ProjectData) => Promise<void>;
   onClose: () => void;
+  /** Without these the entry cannot change projects. */
+  move?: {
+    /** Answers the slug of the new project. */
+    create: (name: string) => Promise<string>;
+    run: (id: string, to: string) => Promise<void>;
+  };
 }
 
 const expenseToForm = (e: Expense): ExpenseFormInput => ({
@@ -53,6 +62,9 @@ const expenseToExtras = (e: Expense): ReceiptExtras => ({
   linkedTo: e.linkedTo,
 });
 
+const unchanged = (form: ExpenseFormInput, extras: ReceiptExtras, e: Expense) =>
+  JSON.stringify([form, extras]) === JSON.stringify([expenseToForm(e), expenseToExtras(e)]);
+
 type FormError =
   | { kind: 'i18n'; key: TranslationKey }
   | { kind: 'raw'; message: string };
@@ -65,6 +77,7 @@ export function ExpenseDetailModal({
   saving,
   onSave,
   onClose,
+  move,
 }: Props) {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -73,6 +86,8 @@ export function ExpenseDetailModal({
   const [extras, setExtras] = useState<ReceiptExtras>({});
   const [error, setError] = useState<FormError | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [target, setTarget] = useState<Target>({ slug: data.slug });
+  const [moving, setMoving] = useState(false);
 
   // Reset state every time the dialog opens with a new expense.
   useEffect(() => {
@@ -82,11 +97,12 @@ export function ExpenseDetailModal({
       setMode('view');
       setError(null);
       setConfirmingDelete(false);
+      setTarget({ slug: data.slug });
     } else {
       setForm(null);
       setExtras({});
     }
-  }, [expense]);
+  }, [expense, data.slug]);
 
   // Imperatively open/close the native <dialog>.
   useEffect(() => {
@@ -105,6 +121,56 @@ export function ExpenseDetailModal({
     value: ExpenseFormInput[K],
   ) => setForm((f) => (f ? { ...f, [key]: value } : f));
 
+  const moves = 'name' in target || target.slug !== data.slug;
+  const busy = saving || moving;
+
+  const effectText = () => {
+    if (!moves) return null;
+    const effect = moveEffect(
+      { ...expense, category: form.category, kind: form.isBill ? 'bill' : 'expense', linkedTo: extras.linkedTo },
+      data,
+    );
+    if (effect?.kind === 'bill') return t('move.stopsBill', { payee: effect.bill.payee, project: data.name });
+    if (effect?.kind === 'contract') return t('move.stopsContract', { project: data.name });
+    if (effect?.kind === 'payments') {
+      return t(effect.count === 1 ? 'move.takesOne' : 'move.takesMany', { count: effect.count });
+    }
+    return null;
+  };
+
+  const whyNotMoved = (e: unknown) => {
+    const body = e instanceof ApiError ? e.body : undefined;
+    const why = moveRefusal(e instanceof ApiError ? e.status : undefined, body);
+    if (why !== 'divided') return t(`move.${why}`);
+    const payment = dividedPayment(body, data);
+    return payment
+      ? t('move.divided', { amount: formatMoney(payment.amount, payment.currency), date: formatDate(payment.date) })
+      : t('move.dividedUnknown');
+  };
+
+  const moveTo = async (saved: boolean) => {
+    if (!move) return;
+    setMoving(true);
+    try {
+      let to: string;
+      try {
+        to = 'name' in target ? await move.create(target.name.trim()) : target.slug;
+      } catch {
+        setError({ kind: 'raw', message: `${t(saved ? 'move.saved' : 'move.notMoved')} ${t('move.projectFailed')}` });
+        return;
+      }
+      // Trying again must not make the project a second time.
+      setTarget({ slug: to });
+      try {
+        await move.run(expense.id, to);
+      } catch (e: unknown) {
+        setError({ kind: 'raw', message: `${t(saved ? 'move.saved' : 'move.notMoved')} ${whyNotMoved(e)}` });
+      }
+    } finally {
+      setMoving(false);
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!form) return;
@@ -115,6 +181,12 @@ export function ExpenseDetailModal({
       setError({ kind: 'i18n', key: result.errorKey });
       return;
     }
+
+    if ('name' in target && !target.name.trim()) {
+      setError({ kind: 'i18n', key: 'move.nameNeeded' });
+      return;
+    }
+    if (moves && unchanged(form, extras, expense)) return moveTo(false);
 
     const updated: Expense = {
       id: expense.id,
@@ -138,11 +210,13 @@ export function ExpenseDetailModal({
     };
     try {
       await onSave(next);
-      onClose();
     } catch (e: unknown) {
       const message = t(`save.${saveErrorKind(e)}`);
       setError({ kind: 'raw', message });
+      return;
     }
+    if (moves) return moveTo(true);
+    onClose();
   };
 
   const handleDelete = async () => {
@@ -178,6 +252,7 @@ export function ExpenseDetailModal({
     setExtras(expenseToExtras(expense));
     setMode('view');
     setError(null);
+    setTarget({ slug: data.slug });
   };
 
   const errorMessage =
@@ -282,6 +357,9 @@ export function ExpenseDetailModal({
               contactNames={contactSuggestions(data.contacts ?? [])}
               onChange={update}
             />
+            {move && (
+              <MoveField current={data} target={target} onChange={setTarget} effect={effectText()} />
+            )}
             {!form.isBill && (
               <BillPicker
                 bills={openBills(data.expenses).filter(
@@ -306,17 +384,17 @@ export function ExpenseDetailModal({
               <button
                 type="button"
                 onClick={cancelEdit}
-                disabled={saving}
+                disabled={busy}
                 className="inline-flex h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {t('edit.cancel')}
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={busy}
                 className="inline-flex h-11 items-center justify-center rounded-lg bg-brand-600 px-5 text-sm font-medium text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {saving ? t('add.saving') : t('edit.save')}
+                {busy ? t('add.saving') : t(moves ? 'move.save' : 'edit.save')}
               </button>
             </footer>
           </form>

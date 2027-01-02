@@ -58,7 +58,7 @@ export function ProjectChips({ now, first, onPick, fresh }: { now: string | null
   const naming = fresh.name !== null;
   return (
     <Chips
-      of={[...(first ? [first] : []), ...(projects ?? []).map(({ slug, name }) => ({ id: slug, label: name }))]}
+      of={[...(first ? [first] : []), ...(projects ?? []).filter((p) => p.role !== 'reviewer').map(({ slug, name }) => ({ id: slug, label: name }))]}
       now={naming ? null : now}
       onPick={(slug) => {
         fresh.type(null);

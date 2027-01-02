@@ -1,9 +1,11 @@
 import { useAuth0 } from '@auth0/auth0-react';
-import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { requiresReload, saveErrorKind } from '../lib/saveErrors';
 import { useProjectData } from '../lib/projectData';
-import { useDeleteProject, useRenameProject } from '../lib/projectAdmin';
+import { ApiError } from '../lib/api';
+import { moveRefusal } from '../lib/move';
+import { useCreateProject, useDeleteProject, useMoveEntry, useRenameProject } from '../lib/projectAdmin';
 import { totalOutstanding } from '../lib/bills';
 import { byPayee } from '../lib/payees';
 import { useTranslation } from '../i18n';
@@ -54,9 +56,21 @@ export function ProjectView() {
   } = useProjectData(slug);
   const renameProject = useRenameProject();
   const deleteProject = useDeleteProject();
+  const createProject = useCreateProject();
+  const moveEntry = useMoveEntry();
+  const location = useLocation();
   const [editing, setEditing] = useState<Expense | null>(null);
   const [filters, setFilters] = useState<ExpenseFilters>(initialFilters);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // An entry that was moved here opens once its project is loaded.
+  const arrived = (location.state as { entry?: string } | null)?.entry;
+  useEffect(() => {
+    if (!arrived || !data || data.slug !== slug) return;
+    setFilters(initialFilters);
+    setEditing(data.expenses.find((e) => e.id === arrived) ?? null);
+    navigate(location.pathname, { replace: true });
+  }, [arrived, data, slug, navigate, location.pathname]);
 
   const saveWithFeedback = async (next: ProjectData) => {
     try {
@@ -210,6 +224,22 @@ export function ProjectView() {
           saving={saving}
           onSave={saveWithFeedback}
           onClose={() => setEditing(null)}
+          move={{
+            create: async (name) => (await createProject(name)).slug,
+            run: async (id, to) => {
+              try {
+                assertWritable();
+                await moveEntry(data.slug, id, to, getRevision());
+              } catch (error) {
+                if (error instanceof ApiError && moveRefusal(error.status, error.body) === 'stale') {
+                  recordFailure(error);
+                }
+                throw error;
+              }
+              setEditing(null);
+              navigate(`/projects/${to}`, { state: { entry: id } });
+            },
+          }}
         />
       )}
 

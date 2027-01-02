@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import type { InboxEdit, InboxItem } from '../../src/lib/inboxItem';
+import { movePath, moveRefusal, type Moved } from '../../src/lib/move';
 import type { Project, ProjectData } from '../../src/lib/types';
 import type { Change } from './entries';
 import { readForSending, within, type Picked } from './files';
@@ -40,6 +41,8 @@ interface Home {
   load: (slug: string) => Promise<void>;
   loadAll: () => Promise<void>;
   save: (slug: string, change: Change) => Promise<void>;
+  /** `onMoved` runs when the entry is in `to`, with whether `to` is loaded. */
+  moveEntry: (slug: string, id: string, to: string, onMoved: (loaded: boolean) => void) => Promise<void>;
   /** Answers the slug of the new project. */
   createProject: (name: string) => Promise<string>;
   renameProject: (slug: string, name: string) => Promise<void>;
@@ -269,6 +272,43 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
     [ask, write],
   );
 
+  const moveEntry = useCallback(
+    async (slug: string, id: string, to: string, onMoved: (loaded: boolean) => void) => {
+      const send = async (from: Loaded) => {
+        const body = { to, revision: from.revision };
+        try {
+          return await ask<Moved>(movePath(slug, id), body);
+        } catch (error) {
+          if (error instanceof ServerError || error instanceof SignedOut) throw error;
+          // The answer was lost. The server moves an entry once.
+          return ask<Moved>(movePath(slug, id), body);
+        }
+      };
+      const { from, answer } = await inTurn(slug, async () => {
+        const now = loaded.current[slug] ?? (await ask<Loaded>(projectPath(slug)));
+        try {
+          return { from: now, answer: await send(now) };
+        } catch (error) {
+          if (!(error instanceof ServerError) || moveRefusal(error.status, error.body) !== 'stale') throw error;
+          const fresh = await ask<Loaded>(projectPath(slug));
+          put(slug, fresh);
+          return { from: fresh, answer: await send(fresh) };
+        }
+      });
+      await load(to).catch(() => setOffline(true));
+      onMoved(Boolean(loaded.current[to]?.expenses.some((e) => e.id === id)));
+      const left = loaded.current[slug];
+      if (left) {
+        const gone = new Set([id, ...answer.moved]);
+        // The new revision belongs to these entries only when nothing else changed.
+        const known = left.revision === from.revision && answer.moved.includes(id);
+        put(slug, { ...left, expenses: left.expenses.filter((e) => !gone.has(e.id)), revision: known ? answer.revision : left.revision });
+      }
+      void listProjects().catch(() => undefined);
+    },
+    [ask, inTurn, listProjects, load, put],
+  );
+
   const createProject = useCallback(
     async (name: string) => {
       const before = new Set((await listProjects()).map((p) => p.slug));
@@ -441,8 +481,8 @@ export function HomeProvider({ token, onSignedOut, children }: { token: Token; o
   }, [ask, change, listInbox, reload, told]);
 
   const home = useMemo<Home>(
-    () => ({ token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, createProject, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell }),
-    [token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, createProject, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo],
+    () => ({ token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo, tell }),
+    [token, projects, open, offline, inbox, sending, told, refresh, load, loadAll, save, moveEntry, createProject, renameProject, deleteProject, send, sendAgain, forget, settle, readAgain, keep, discard, undo],
   );
   return <HomeContext.Provider value={home}>{children}</HomeContext.Provider>;
 }

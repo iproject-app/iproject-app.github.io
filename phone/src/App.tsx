@@ -94,6 +94,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
     setSheets((list) => [...list, what]);
   }, [tell]);
   const close = useCallback(() => setSheets([]), []);
+  const showOnly = useCallback((what: Shown) => setSheets([what]), []);
   const toInbox = () => {
     setSheets([]);
     setSearching(false);
@@ -186,6 +187,7 @@ function Inside({ now, onLook, onSignOut }: { now: LookName; onLook: (next: Look
           key={sheets.length}
           what={top}
           show={show}
+          showOnly={showOnly}
           onClose={close}
           onAdd={() => setOver('add')}
           back={below ? { to: titleOf(below, open), onPress: () => setSheets((list) => list.slice(0, -1)) } : undefined}
