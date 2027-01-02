@@ -37,10 +37,10 @@ The link stays the same. iOS decides where it goes, from a file on the website a
 | Case | It says |
 |---|---|
 | Ready | "Projects were shared with you", the account that is signed in, `Open the projects`, `Use another account` |
-| Accepted | The names of the projects. Closing it shows the list, loaded again |
+| Accepted | The names of the projects. Closing it shows the list, loaded again. A form or a sheet that was open under it stays open |
 | Used, or older than 7 days | That the link was used or is too old, and to ask for a new one |
 | The person's own link | To send it to the person that it is for |
-| No connection | That it did not work. The link is still good and can be tried again |
+| No connection | That it did not work, and it can be tried again. The list is loaded again, because the answer can get lost after the link did work |
 
 ## Rules
 
@@ -63,5 +63,6 @@ An app that is installed before step 2 opens the website until its next update.
 ## Checks
 
 - Tests: signed in, signed out, used link, own link, no connection, another account, and a link that arrives while the app is open.
-- A test that the published site contains the file, because a newer version of the publishing step leaves out names that start with a dot.
+- A test that the file names the app that `phone/app.json` builds, and only `/join/*`.
+- After each publishing, the site is asked for the file, because a newer version of the publishing step leaves out names that start with a dot.
 - On an iPhone: a tap in WhatsApp with the app closed, and with it open.
